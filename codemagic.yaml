@@ -1,0 +1,44 @@
+workflows:
+  ios-simulator-test:
+    name: iOS Simulator Build and Test
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: 16.4
+    scripts:
+      - name: Show Xcode and simulator information
+        script: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available
+      - name: Build for iPad Simulator
+        script: |
+          set -o pipefail
+          mkdir -p ci-logs
+          xcodebuild \
+            -project JingYi.xcodeproj \
+            -scheme JingYi \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData \
+            build 2>&1 | tee ci-logs/build.log
+      - name: Run unit tests
+        script: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available --json | jq -r '[.devices[][] | select(.isAvailable == true) | select(.name | test("^iPad"))][0].udid // empty')
+          if [ -z "$UDID" ]; then
+            echo "No available iPad simulator found"
+            exit 1
+          fi
+          echo "Using iPad simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild \
+            -project JingYi.xcodeproj \
+            -scheme JingYi \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath DerivedData \
+            -resultBundlePath TestResults.xcresult \
+            test 2>&1 | tee ci-logs/test.log
+    artifacts:
+      - ci-logs/*.log
+      - TestResults.xcresult

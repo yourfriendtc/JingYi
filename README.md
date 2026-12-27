@@ -32,13 +32,13 @@
   - 修复后 Codemagic 新构建（`fb41bfc`，2026-12-27 15:44:44，用户提供的日志片段）：**`** TEST SUCCEEDED **`**（构建与测试运行完成）。粘贴片段只含尾部结果行，未包含 `Executed … tests` 计数行，因此测试计数（静态发现 268）未在日志中直接看到。
 - **M3 离线阶段已实现（静态校验通过；Codemagic 新构建结果待验证；不接真实 DeepSeek Key / 真实讯飞，不做 M4 检索、M5 设置/Keychain、真机验收）**：
   - `AnswerJobQueue` / `AnswerPipeline`：单 worker（`workerTask` + `workerGeneration`）；`question` 优先于 `statement`、同类 FIFO、不抢占当前 streaming；pending `statement` 最多 2 个（超出丢弃最旧并标 `.cancelled`，空正文不显示），`question` 永不丢；`AnswerPromptBuilder` → `LLMClient.stream` → 逐 delta `AnswerTagParser` → 写回同一 `AIAnswer` → `finish(validSourceIDs:titles:)`；可重试错误（429/5xx/网络）重试一次并复用同一 `AIAnswer.id`、重试前清空正文；401/403/402/404/配置错误不重试、进入暂停态并清空未开始陈述、后续问题快速失败提示；空回答 → `.failed("AI 返回了空回答")`；`cancelAllForSuspend()` 取消未开始与当前 streaming、保留已显示正文并标 `.cancelled`、回前台不重放；
-  - `LLMClient`（OpenAI 兼容真实 SSE）：`LLMConfiguration`（默认 `https://api.deepseek.com` / `deepseek-chat` / temperature 0.2 / max_tokens 800 / 仅 https，`redactedDescription` 不含 apiKey）、`LLMRequestBuilder`（POST `/chat/completions`、Bearer/Content-Type/Accept、请求超时 60s、资源超时 600s）、`OpenAICompatibleLLMClient`（`URLSession.bytes(for:)` + `bytes.lines` 喂 `SSEDecoder`；`[DONE]`/无 `[DONE]` EOF/非流式 JSON 回退/SSE 错误帧；非 2xx 读取 ≤64KB 错误体后只映射简短中文提示，不暴露服务端原文/密钥）；
+  - `LLMClient`（OpenAI 兼容真实 SSE）：`LLMConfiguration`（默认 `https://api.deepseek.com` / `deepseek-flash`（可选 `deepseek-v4-pro`，按 DeepSeek 2026-12-27 官方文档）/ temperature 0.2 / max_tokens 800 / 仅 https，`redactedDescription` 不含 apiKey）、`LLMRequestBuilder`（POST `/chat/completions`、Bearer/Content-Type/Accept、请求超时 60s、资源超时 600s）、`OpenAICompatibleLLMClient`（`URLSession.bytes(for:)` + `bytes.lines` 喂 `SSEDecoder`；`[DONE]`/无 `[DONE]` EOF/非流式 JSON 回退/SSE 错误帧；非 2xx 读取 ≤64KB 错误体后只映射简短中文提示，不暴露服务端原文/密钥）；
   - `MockLLMClient`（整文件 `#if DEBUG`）：按 prompt TASK + 候选回放 prepared / mixed / general 三种标签输出，分块（默认 5 字符）流式，记录请求供测试断言；
   - `AutoSessionCoordinator`（`@MainActor @Observable`，取代 `SubtitleStageModel`）：接入 `ParagraphAggregator`（问句立即、陈述 2.2s 聚合、25s/900 字符强制成段）；字幕事件处理（upsert、final 不可变、`ingest`、`onProposal` → `pipeline.enqueue`）全部同步、不 `await` AI；`suspendForBackground()`（聚合器 `suspend` + pipeline 取消 + `engine.finish()`）与 `resumeIfNeeded()`（自动重连、不重放）；
   - UI：`LiveCaptionColumn`（最近 3 条字幕、英文在上中文在下、旧句 0.6 透明度、自动换行不截断、自动滚底）；`AIAnswerColumn`（最近 3 条可见回答、来源标签 `备课资料` / `备课资料 + AI 补充` / `AI 综合回答`、prepared/mixed 可附 ` · 标题`、`（已暂停）`、失败错误行、无协议标签、`DisplayStyle` × `fontScale` 的 26/25/15pt 字号、自动换行/滚底）；`SubtitleStageView` 改为横屏左右 60/40、竖屏上下 55/45 双栏，仍无任何按钮/输入/导航/状态栏/工具栏；`RootView` DEBUG 演示改为 `AutoSessionCoordinator(engine: MockTranslationEngine, llmClient: MockLLMClient, isDemo: true)`，保留 `-showDisplaySettings` 与 Release 占位；
   - 测试：新增 64 个测试（`AnswerJobQueue` 7、`LLMClient` 15、`AnswerPipeline` 15、`MockLLMClient` 5、`AnswerPresentation` 6、`AutoSessionCoordinator` 16，其中 7 个为原 `SubtitleStageModelTests` 同名移植并删除旧文件）；全仓 **325** 个测试方法；6 个静态校验脚本全部通过（M3 32 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。
   - **Codemagic 新构建结果待验证**（尚未获得 M3 提交的实际日志；未获得前不声称 M3 已通过真实构建/测试）；真实 DeepSeek 流式接口与测试连接、真实讯飞、真机音频、模拟器人工视觉验收保持「待验证」。
-- **仍待验证（保持）**：真机/模拟器实际音频采集（麦克风权限、`AVAudioConverter` 重采样、中断/路由/后台挂起恢复）；真实讯飞同声传译接口（endpoint/参数/响应字段/`sentenceKey` 映射/脱敏 fixture）；真实 DeepSeek（或兼容服务）流式请求、测试连接与 401/402/429 真实行为；双栏舞台与设置页的模拟器人工视觉验收（自动换行/滚底/`（已暂停）`/演示模式）；GitHub Actions 为外部 runner 容量问题，最终验收以 Codemagic 实际结果为准。
+- **仍待验证（保持）**：真机/模拟器实际音频采集（麦克风权限、`AVAudioConverter` 重采样、中断/路由/后台挂起恢复）；真实讯飞同声传译 **V2.0** 接口（真实 adapter 前必须以控制台 V2.0 文档确认 endpoint/鉴权/serviceId/参数/响应字段/`sentenceKey` 映射/脱敏 fixture，**禁止照抄 V1 占位**）；真实 DeepSeek（或兼容服务）流式请求、测试连接与 401/402/429 真实行为；双栏舞台与设置页的模拟器人工视觉验收（自动换行/滚底/`（已暂停）`/演示模式）；GitHub Actions 为外部 runner 容量问题，最终验收以 Codemagic 实际结果为准。
 - **未开始**：M2 真实讯飞 adapter/连接与真实验证；M4 备课检索与备课优先；M5 设置向导/Keychain/生命周期接入；M6 加固与真机验收。
 
 ### 验证状态矩阵
@@ -56,10 +56,10 @@
 | 真实构建与全量单测（Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器） | **`0f8c40e` 通过：254/254，日志 `TEST SUCCEEDED`；显示设置 `fb41bfc` 新构建日志 `** TEST SUCCEEDED **`**（粘贴片段未含 `Executed` 计数行）；**M3 离线改动新构建结果待验证** | M0、M1、M2 离线阶段与显示设置均已完成真实编译与测试；M3 已推送前待用户 Codemagic 手动构建 |
 | Xcode 16+ 打开工程 / `xcodebuild build` | 已在 Codemagic（Xcode 16.4）实际通过（0f8c40e、fb41bfc）；M3 改动待新构建确认 | 本机 Mac 打开工程仍未直接验证 |
 | `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 + 修复轮 2 + 显示设置 14 + M3 离线 57 = 325） | **0f8c40e 时 254/254 已通过；显示设置 14 个测试在 `fb41bfc` 新构建中随 `TEST SUCCEEDED` 通过；M3 新增 64、移除旧舞台 7，全仓 325 个测试方法，待 Codemagic 新构建验证** | 2026-12-27 Codemagic 实际运行 |
-| 讯飞同声传译 英文→中文真实接口 / 真实脱敏 fixture | **待验证（需 Mac + 凭证 + 控制台文档）** | M1 仅签名/URL/assembler 合成测试；M2 仅 `XunfeiWireModels` 骨架与合成 fixture，未接真实接口 |
+| 讯飞同声传译 英文→中文真实接口 / 真实脱敏 fixture（当前产品页为 **V2.0**） | **待验证（需 Mac + 凭证 + 控制台 V2.0 文档）** | M1 仅 V1 签名/URL/assembler 合成测试；M2 仅 `XunfeiWireModels` V1 占位骨架与合成 fixture（注释已标注禁止直接用于真实 adapter）；未接真实接口，真实 adapter 前必须按 V2.0 文档重写 |
 | 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机运行）** | 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过；未在真机/模拟器实际运行音频采集 |
 | 临时字幕舞台与双栏回答列（Mock 演示布局/自动滚动/演示模式标识/来源标签/`（已暂停）`/字号缩放） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`MockLLMClient`/`AutoSessionCoordinator` 单元测试与静态校验通过；未在模拟器做人工视觉验收 |
-| DeepSeek 流式 Chat Completions（真实接口 / 测试连接） | **待验证（需 Mac + API Key）** | M3 已实现 `OpenAICompatibleLLMClient`（真实 SSE 解析，URLProtocol 桩测试）；未接真实 Key 与真实接口；M4 接入备课检索后做真实端到端 |
+| DeepSeek 流式 Chat Completions（真实接口 / 测试连接；默认模型 `deepseek-flash`，可选 `deepseek-v4-pro`，Base URL `https://api.deepseek.com`） | **待验证（需 Mac + API Key）** | M3 已实现 `OpenAICompatibleLLMClient`（真实 SSE 解析，URLProtocol 桩测试）并按 2026-12-27 官方文档更新默认模型；未接真实 Key 与真实接口；M4 接入备课检索后做真实端到端 |
 | 真机验收（docs/06 §3.1–3.6） | **待验证（需 iPad 真机 + 真实密钥）** | M6 逐项记录 |
 
 ## 环境要求
@@ -99,7 +99,7 @@
 │  │  ├─ SSEDecoder.swift                     # 增量 SSE + 非流式 JSON 回退 + AsyncThrowingStream
 │  │  ├─ LLMURLNormalizer.swift               # baseURL → /chat/completions
 │  │  ├─ AnswerPromptBuilder.swift            # docs/05 system prompt 逐字 + user 模板 + 截断预算
-│  │  ├─ LLMClient.swift                      # LLMConfiguration/LLMClientError/LLMRequestBuilder/OpenAICompatibleLLMClient
+│  │  ├─ LLMClient.swift                      # LLMConfiguration（默认模型 deepseek-flash，可选 deepseek-v4-pro）/LLMClientError/LLMRequestBuilder/OpenAICompatibleLLMClient
 │  │  ├─ MockLLMClient.swift                  # #if DEBUG Mock（prepared/mixed/general 预置输出 + 分块流式）
 │  │  ├─ AnswerJobQueue.swift                 # AnswerJob + question 优先/statement 最多 2/FIFO
 │  │  └─ AnswerPipeline.swift                 # 单 worker/重试一次/取消保留正文/暂停态/可见回答
@@ -107,8 +107,8 @@
 │  │  ├─ SpeechTranslationEngine.swift        # 归一化引擎协议与事件
 │  │  ├─ MockTranslationEngine.swift          # #if DEBUG Mock（问句 + 两陈述 + 重连）
 │  │  └─ Xunfei/
-│  │     ├─ XunfeiAuth.swift                  # RFC1123 + HMAC-SHA256 + signedURL（+ → %2B）
-│  │     ├─ XunfeiWireModels.swift            # 请求配置/帧、响应解码、tts 忽略（参数待验证）
+│  │     ├─ XunfeiAuth.swift                  # RFC1123 + HMAC-SHA256 + signedURL（+ → %2B）；V1 占位，V2.0 待控制台文档复核
+│  │     ├─ XunfeiWireModels.swift            # V1 占位请求配置/帧、响应解码、tts 忽略（当前产品页 V2.0，禁止照抄 V1）
 │  │     └─ XunfeiResultAssembler.swift       # sentenceKey 状态机 + draining + 对齐窗口
 │  ├─ Knowledge/
 │  │  ├─ KnowledgeID.swift                    # 命名空间 + 组件转义全局 ID
@@ -163,7 +163,8 @@
 │  ├─ jingyi-m1-rework-2/                     # M1 遗留修复 + CI 记录
 │  ├─ jingyi-m2-offline-stage/                # M2 离线 doc / tasks / summary / verify
 │  ├─ jingyi-display-font-scale/              # 显示设置/字号 doc / tasks / summary / verify
-│  └─ jingyi-m3-offline-pipeline/             # M3 离线 doc / tasks / summary / verify
+│  ├─ jingyi-m3-offline-pipeline/             # M3 离线 doc / tasks / summary / verify
+│  └─ jingyi-provider-defaults-update/        # 服务商默认配置更新（deepseek-flash / 讯飞 V2.0 备注）doc / tasks / summary
 ├─ .github/workflows/ios-test.yml             # iOS Build & Test（按用户要求未修改/未重复触发）
 ├─ JingYi-iPad-Framework-v1.2/                # 当前唯一有效规格（未修改）
 ├─ JingYi-iPad-Framework-v1.1/                # 旧版规格，已废弃，不再采用
@@ -256,7 +257,7 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 
 ### 外部协议（待验证）
 
-1. **讯飞同声传译 V1**：英文→中文的 `ist.language` / `accent` / `domain`、`streamtrans.from` / `to`、`tts` 是否必传、`serviceId` / endpoint、响应 JSON 细节（`pgs`/`rg`、`src`/`dst`/`is_final`、`ls`、`sub_end`）、最大连接时长。**以用户控制台当天真实文档与真实响应为准**；无密钥时只算 Mock/fixture 验证，不能声称已接通。
+1. **讯飞同声传译 V2.0（当前产品页）**：用户 2026-12-27 告知讯飞产品页为**同声传译 V2.0**。真实 adapter 实现前必须以控制台 V2.0 文档确认：endpoint、鉴权头/签名方式、`serviceId`、英文→中文方向参数（`ist.*` / `streamtrans.*` / `tts` 是否必传）、响应 JSON 细节（`pgs`/`rg`、`src`/`dst`/`is_final`、`ls`、`sub_end`）、最大连接时长与 `sentenceKey` 映射。**M1/M2 的 `XunfeiAuth` 与 `XunfeiWireModels` 只是 V1 占位与合成向量，禁止照抄进真实连接**；以用户控制台当天真实 V2.0 文档与真实响应为准，无密钥时只算 Mock/fixture 验证，不能声称已接通。
 2. **讯飞 final 对齐与 `sentenceKey`**：识别 final 与翻译 final 到达时间差；M1 的 `XunfeiResultAssembler` 仅用**合成 fixture**（`JingYiTests/Fixtures/XunfeiSyntheticFixtures.swift`，明确标注 SYNTHETIC，句 key 为 s1/s2）验证按句身份合并、apd/rpl/rg、快照/增量、对齐窗口、迟到旧译文丢弃与非法 rpl 忽略；M2 wire decoder 如何从真实响应生成 `sentenceKey`、真实脱敏 fixture 均待拿到凭证后补充/复核。
 3. **真实编译与全量单测已完成**：Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，commit `0f8c40e`，254 个测试全部通过，日志 `TEST SUCCEEDED`。此前失败根因均已修复（`SSEDecoder` 按 `Character` 遍历把 `\r\n` 当单一字素簇导致 CRLF 失效；`testSingleDeltaAndDone` 多行字符串缺终止空行；`XunfeiResultAssembler` 收到 `ls` 立刻 `finish()` 丢弃同帧稍后的同句译文 final）。本机 Mac 直接打开工程/运行未单独验证。
 4. **若控制台无「同声传译」仅有实时转写 + 翻译**：属接入变更，需停下与需求方确认，不私自改成 DeepSeek 翻译 partial。
@@ -264,6 +265,7 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 6. **M2 离线已完成真实编译与全量单测；真机/真实接口待验证**：`AudioCaptureService`/`MicrophonePermission` 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过，但未经真机运行（`AVAudioApplication` 权限、`.playAndRecord` 路由、inputFormat、`AVAudioConverter` 重采样、tap 拷贝、中断/路由/mediaServicesReset、后台挂起恢复均待验证）；`MockTranslationEngine` 与临时舞台单元测试已通过，但未在模拟器做人工视觉验收；`XunfeiWireModels` 的请求参数（`en_us`/`mandarin`/`ist_ed_open`/`from=en,to=cn`/`tts` 是否必传）与响应 JSON 结构、`sentenceKey` 的 `sn`/`seq` 假设全部**待真实控制台文档 + 真实脱敏 fixture 验证**，本轮未接真实讯飞接口。
 7. **字幕文字大小（显示设置）已通过真实构建与全量单测，人工视觉验收待做**：`DisplayStyle`/`DisplaySettingsStore`/`DisplaySettingsView` 与舞台接入已完成，14 个新测试（当时全仓 268）与 5 个静态校验脚本通过（28/34/57/22/50）。`8b0813f` 首次 Codemagic 构建（Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）中 App target 编译通过（0 错误 0 警告），`JingYiTests` 因 `DisplaySettingsTests.swift` 4 处 `cleanUp(defaults, suiteName)` 缺少参数标签编译失败（`TEST FAILED`，测试未运行）；修复为无标签第二参数并加静态防回归断言后（commit `fb41bfc`），新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行，当时静态发现 268 个测试方法）。设置页与舞台在 0.80–1.60 下的实际视觉/自动换行/滚底仍未做人工验收；当前 DEBUG 通过启动参数 `-showDisplaySettings` 进入设置页，M5 再接入设置首页与隐藏手势。M3 起 `AIAnswerColumn` 已复用同一 `DisplayStyle` 与 `DisplaySettingsStore.fontScale`。
 8. **M3 离线阶段已实现、静态校验通过；Codemagic 新构建与真实 DeepSeek 待验证**：`AnswerJobQueue`/`AnswerPipeline`（单 worker、question 优先、statement 最多 2、不抢占、重试一次复用同 id、401 暂停、后台取消保留正文/不重放）、`LLMClient`（真实 SSE 解析，`URLSession` 仅存在于 `LLMClient.swift`）、`MockLLMClient`（`#if DEBUG`，覆盖 prepared/mixed/general）、`AutoSessionCoordinator`（接入 `ParagraphAggregator`，字幕路径同步无 await）、`LiveCaptionColumn`/`AIAnswerColumn` 双栏 UI（无控件、共享字号、来源标签/`（已暂停）`/错误行）与 DEBUG Mock 演示链已完成；新增 64 个测试、移除旧舞台测试 7 个，全仓 325 个测试方法；6 个静态校验脚本全部通过（M3 32 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。**尚未在 Codemagic 真实构建/运行**（待用户手动触发新构建后写入实际结果与 `Executed` 计数）；**未接真实 DeepSeek Key/接口**，`OpenAICompatibleLLMClient` 仅经 `URLProtocol` 桩测试，真实 DeepSeek 流式请求、测试连接、401/402/429 真实行为待验证；M3 无备课候选，所有回答均为 `AI 综合回答`（`prepared`/`mixed` 仅由 Mock 与单元测试覆盖，真实检索与来源标题映射在 M4）；双栏舞台/回答列/设置页的模拟器人工视觉验收未做。
+9. **服务商默认配置更新（2026-12-28，用户提供外部文档）**：DeepSeek 官方 2026-12-27 文档把模型改为 `deepseek-flash`（默认）与 `deepseek-v4-pro`，Base URL 仍为 `https://api.deepseek.com`；`LLMConfiguration.defaultModel` 已从过时的 `deepseek-chat` 改为 `deepseek-flash`，新增 `LLMConfiguration.proModel = "deepseek-v4-pro"`（M5 设置页可选，本轮无 UI），相关单测与静态校验断言同步更新。讯飞当前产品页为**同声传译 V2.0**：`XunfeiWireModels` / `XunfeiAuth` 注释与 M2 静态校验已标注「V1 占位、禁止直接用于真实 adapter；真实 adapter 前必须按控制台 V2.0 文档重写 endpoint/serviceId/鉴权/参数/响应字段」；现有 V1 占位配置值与合成测试保持不变。**未修改冻结的 v1.2 规格原文**（其中仍写 `deepseek-chat` 与 V1 描述），本次覆盖决定记录于此及 `.comate/specs/jingyi-provider-defaults-update/`；未接真实 DeepSeek/讯飞，Codemagic 新构建结果待验证。
 
 ## 规格已确认决策（v1.2 README §9）
 
@@ -273,6 +275,7 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 | R4 | P0 锁定全屏：`UIRequiresFullScreen = YES`，不支持 Split View；横屏与竖屏都要适配 |
 | R5 | 切后台时取消未开始任务和当前 streaming 回答；保留已显示正文并标 `.cancelled`，UI 显示小号 `（已暂停）`；回前台不补发/不重放旧任务 |
 | R8 | 不自动清空 Keychain；首次设置向导发现残留旧密钥时显式让用户选择「使用旧凭证」或「清除重填」；设置页始终有「清除全部密钥」 |
+| 补充（2026-12-28） | 用户提供外部文档变更：DeepSeek 默认模型改为 `deepseek-flash`（可选 `deepseek-v4-pro`，Base URL 仍为 `https://api.deepseek.com`）；讯飞当前产品页为**同声传译 V2.0**，真实 adapter 前必须以控制台 V2.0 文档为准、禁止照抄 V1 占位。未修改 v1.2 规格原文，详见 `.comate/specs/jingyi-provider-defaults-update/` |
 
 ### 后续里程碑的硬要求
 

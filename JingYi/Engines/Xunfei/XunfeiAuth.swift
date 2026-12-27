@@ -21,11 +21,11 @@ enum XunfeiAuthError: Error, Equatable, LocalizedError {
     }
 }
 
-/// 讯飞 V1 鉴权：RFC1123 日期 + HMAC-SHA256 签名 + URL query（docs/03 §2.2）。
+/// 讯飞 V1 鉴权占位：RFC1123 日期 + HMAC-SHA256 签名 + URL query（docs/03 §2.2）。
 ///
-/// 注意：endpoint / serviceId / 请求方向与参数值（ist、streamtrans、tts 等）来自规格文档，
-/// 真实控制台文档可能与公开示例不同。M1 只固化签名与 URL 构造；请求帧参数在 M2
-/// `XunfeiWireModels` 中以控制台真实文档和真实响应为准集中配置并标注「待验证」。
+/// 注意：用户 2026-12-27 告知讯飞当前产品页为**同声传译 V2.0**；本文件的 `endpointURLString` / `host` /
+/// `path` / `serviceId` 与签名方式仅为 V1 占位与 M1 合成向量，**禁止直接用于真实 adapter**。
+/// V2.0 的地址、鉴权头/签名算法与 `serviceId` 待控制台 V2.0 文档确认后再实现与复核。
 enum XunfeiAuth {
     static let endpointURLString = "wss://ws-api.xf-yun.com/v1/private/simult_interpretation"
     static let host = "ws-api.xf-yun.com"

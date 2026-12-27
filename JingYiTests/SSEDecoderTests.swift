@@ -124,7 +124,7 @@ final class SSEDecoderTests: XCTestCase {
     }
 
     func testUnknownFieldsAndNumericFieldsAreIgnored() {
-        let raw = "data: {\"id\":123,\"created\":1700000000,\"model\":\"deepseek-chat\",\"system_fingerprint\":\"fp\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Ok\"},\"logprobs\":null}],\"extra\":{\"nested\":[1,2,3]}}\n\ndata: [DONE]\n\n"
+        let raw = "data: {\"id\":123,\"created\":1700000000,\"model\":\"deepseek-flash\",\"system_fingerprint\":\"fp\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Ok\"},\"logprobs\":null}],\"extra\":{\"nested\":[1,2,3]}}\n\ndata: [DONE]\n\n"
         let result = run(raw, chunkSize: 3)
         XCTAssertEqual(result.events, [.delta("Ok"), .done])
     }

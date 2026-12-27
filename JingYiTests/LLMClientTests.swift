@@ -151,7 +151,7 @@ final class LLMClientTests: XCTestCase {
     func testRequestBuilderNormalizesURLAndSetsHeadersAndBody() throws {
         let configuration = LLMConfiguration(
             baseURL: "https://api.deepseek.com/",
-            model: "deepseek-chat",
+            model: "deepseek-flash",
             apiKey: dummyKey
         )
         let messages = [
@@ -171,7 +171,7 @@ final class LLMClientTests: XCTestCase {
 
         let bodyData = try XCTUnwrap(request.httpBody)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
-        XCTAssertEqual(json["model"] as? String, "deepseek-chat")
+        XCTAssertEqual(json["model"] as? String, "deepseek-flash")
         XCTAssertEqual(json["stream"] as? Bool, true)
         XCTAssertEqual(json["temperature"] as? Double ?? -1, 0.2, accuracy: 0.0001)
         XCTAssertEqual(json["max_tokens"] as? Int, 800)
@@ -220,14 +220,15 @@ final class LLMClientTests: XCTestCase {
         let secret = "dummy-secret-value"
         let configuration = LLMConfiguration(apiKey: secret)
         XCTAssertEqual(configuration.baseURL, "https://api.deepseek.com")
-        XCTAssertEqual(configuration.model, "deepseek-chat")
+        XCTAssertEqual(configuration.model, "deepseek-flash")
+        XCTAssertEqual(LLMConfiguration.proModel, "deepseek-v4-pro")
         XCTAssertEqual(configuration.temperature, 0.2, accuracy: 0.0001)
         XCTAssertEqual(configuration.maxTokens, 800)
         XCTAssertFalse(configuration.allowInsecureHTTP)
 
         let description = configuration.redactedDescription
         XCTAssertFalse(description.contains("dummy-secret-value"))
-        XCTAssertTrue(description.contains("deepseek-chat"))
+        XCTAssertTrue(description.contains("deepseek-flash"))
         XCTAssertTrue(description.contains("https://api.deepseek.com"))
     }
 

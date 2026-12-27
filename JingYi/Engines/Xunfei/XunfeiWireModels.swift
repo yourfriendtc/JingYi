@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - 请求配置（全部为 docs/03 示例占位值，真实参数「待验证」）
+// MARK: - 请求配置（V1 占位值；当前产品页为同声传译 V2.0，真实 adapter 前必须按控制台 V2.0 文档重写）
 
 /// TTS 仅作为协议占位：若真实控制台要求必传才填写；无论如何客户端都完全丢弃 `tts_results`，不播放、不写文件。
 struct XunfeiTTSConfig: Equatable, Sendable {
@@ -12,10 +12,12 @@ struct XunfeiTTSConfig: Equatable, Sendable {
     var frameSize: Int = 0
 }
 
-/// 讯飞同声传译 V1 请求参数集中配置。
+/// 讯飞同声传译 V1 请求参数占位（**禁止直接用于真实 adapter**）。
 ///
-/// **待验证**：公开 V1 示例是中文→英文；英文→简体中文所需的 `ist.*`、`streamtrans.from/to`、
-/// `tts` 是否必传、endpoint/serviceId 均必须以控制台当天真实文档与真实响应复核后再固化。
+/// 用户 2026-12-27 告知：讯飞当前产品页为**同声传译 V2.0**。真实 adapter 实现前必须以控制台
+/// V2.0 文档确认 endpoint / serviceId / 鉴权方式 / `ist.*`、`streamtrans.*`、`tts` 是否必传 /
+/// 响应 JSON 字段与 `sentenceKey` 映射；本文件的 `language`、`accent`、`domain`、`streamtransFrom/To`
+/// 等只是 V1 公开示例占位，不得照抄进真实连接。全部参数「待验证」。
 /// M2 离线阶段不接真实接口，仅固化字段位置与帧状态机（0 首帧 / 1 中间帧 / 2 末帧）。
 struct XunfeiRequestConfig: Equatable, Sendable {
     var language: String = "en_us"            // 待验证

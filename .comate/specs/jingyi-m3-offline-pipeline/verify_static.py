@@ -251,7 +251,8 @@ check(
     "LLMConfiguration defaults + redactedDescription without apiKey",
     all(token in llm_file for token in (
         'static let defaultBaseURL = "https://api.deepseek.com"',
-        'static let defaultModel = "deepseek-chat"',
+        'static let defaultModel = "deepseek-flash"',
+        'static let proModel = "deepseek-v4-pro"',
         "temperature: Double = 0.2",
         "maxTokens: Int = 800",
         "allowInsecureHTTP: Bool = false",

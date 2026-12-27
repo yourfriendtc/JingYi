@@ -325,7 +325,15 @@ check(
 )
 
 wire_file = read(ROOT / "JingYi/Engines/Xunfei/XunfeiWireModels.swift")
-check("wire config centralized and marked pending verification", "待验证" in wire_file and "struct XunfeiRequestConfig" in wire_file and 'static let `default` = XunfeiRequestConfig()' in wire_file)
+check(
+    "wire config centralized and marked V1 placeholder pending V2.0 verification",
+    "待验证" in wire_file
+    and "struct XunfeiRequestConfig" in wire_file
+    and 'static let `default` = XunfeiRequestConfig()' in wire_file
+    and "同声传译 V2.0" in wire_file
+    and "禁止直接用于真实 adapter" in wire_file
+    and "不得照抄进真实连接" in wire_file,
+)
 check("wire frame statuses 0/1/2 and request encoder", all(token in wire_file for token in ("case first = 0", "case middle = 1", "case last = 2", "struct XunfeiRequestFrame", "enum XunfeiWireRequest", "base64EncodedString()", "app_id", "sample_rate", "streamtrans")))
 payload_match = re.search(r"struct XunfeiResponsePayload[\s\S]*?\n\}", wire_file)
 check("response payload ignores tts_results (not in CodingKeys)", bool(payload_match) and "tts_results" not in payload_match.group(0) and 'case recognitionResults = "recognition_results"' in payload_match.group(0) and 'case streamtransResults = "streamtrans_results"' in payload_match.group(0))

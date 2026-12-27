@@ -10,8 +10,11 @@ struct LLMConfiguration: Equatable, Sendable {
     /// 仅 DEBUG 本地 mock server 使用；正式配置必须为 false（只允许 https）。
     var allowInsecureHTTP: Bool
 
+    /// DeepSeek 官方 2026-12-27 文档：默认模型 `deepseek-flash`，可选更高质量 `deepseek-v4-pro`；
+    /// Base URL 仍为 `https://api.deepseek.com`。v1.2 规格中的 `deepseek-chat` 已过时，本实现按用户指令覆盖。
     static let defaultBaseURL = "https://api.deepseek.com"
-    static let defaultModel = "deepseek-chat"
+    static let defaultModel = "deepseek-flash"
+    static let proModel = "deepseek-v4-pro"
 
     init(
         baseURL: String = LLMConfiguration.defaultBaseURL,

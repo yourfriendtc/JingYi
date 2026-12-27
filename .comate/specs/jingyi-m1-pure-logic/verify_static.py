@@ -233,7 +233,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 4. import audit
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog"}
 bad_imports: list[str] = []
 import_count = 0
 for path in swift_files:
@@ -251,18 +251,23 @@ app_text = "\n".join(read(p) for p in app_swift_files)
 forbidden_audio = [
     "AVSpeechSynthesizer",
     "AVAudioPlayer",
-    "AVAudioEngine",
-    "AVAudioSession",
-    "AVAudioPCMBuffer",
+    "AVAudioPlayerNode",
+    "AVAudioOutputNode",
+    "outputNode",
+    "mainMixerNode",
     "AVAudioFile",
+    "AVAudioRecorder",
     "AudioServicesPlaySystemSound",
+    "AVSpeechUtterance",
     "Speech",
 ]
 found_audio = [symbol for symbol in forbidden_audio if re.search(rf"\b{re.escape(symbol)}\b", app_text)]
-check("silent audit: no audio playback/TTS/Speech symbols in app sources", not found_audio, repr(found_audio))
-check("silent audit: no network/audio framework imported in M1", all(
-    name not in app_text for name in ("import AVFoundation", "import Speech", "URLSession", "URLSessionWebSocketTask")
+check("silent audit: no audio playback/TTS/output symbols in app sources", not found_audio, repr(found_audio))
+check("silent audit: no Speech/network framework in M1 sources (AVFoundation capture allowed from M2)", all(
+    name not in app_text for name in ("import Speech", "URLSession", "URLSessionWebSocketTask")
 ))
+av_import_files = [p.relative_to(ROOT).as_posix() for p in app_swift_files if "import AVFoundation" in read(p)]
+check("AVFoundation import restricted to Audio capture files", all(path.startswith("JingYi/Audio/") for path in av_import_files), repr(av_import_files))
 
 # ---------------------------------------------------------------- 6. secret audit
 all_swift_text = "\n".join(read(p) for p in swift_files)

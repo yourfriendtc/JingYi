@@ -59,7 +59,7 @@ final class KnowledgeImporterTests: XCTestCase {
             XCTAssertEqual(chunk.documentTitle, result.document.title)
         }
 
-        let qa = try XCTUnwrap(result.chunks.first(where: { $0.id == "biology-midterm-sample/bio-q12" }))
+        let qa = try XCTUnwrap(result.chunks.first(where: { $0.id == "json/biology-midterm-sample/bio-q12" }))
         XCTAssertEqual(qa.itemTitle, "Mitosis vs. meiosis")
         XCTAssertEqual(qa.question, "What is the difference between mitosis and meiosis?")
         XCTAssertEqual(qa.aliases, [
@@ -72,7 +72,7 @@ final class KnowledgeImporterTests: XCTestCase {
         XCTAssertTrue(qa.answerEn?.contains("Mitosis produces") ?? false)
         XCTAssertEqual(qa.body, [qa.answerZh, qa.answerEn].compactMap { $0 }.joined(separator: "\n"))
 
-        let note = try XCTUnwrap(result.chunks.first(where: { $0.id == "biology-midterm-sample/bio-n7" }))
+        let note = try XCTUnwrap(result.chunks.first(where: { $0.id == "json/biology-midterm-sample/bio-n7" }))
         XCTAssertNil(note.question)
         XCTAssertNil(note.answerZh)
         XCTAssertNil(note.answerEn)
@@ -95,7 +95,7 @@ final class KnowledgeImporterTests: XCTestCase {
         XCTAssertEqual(half.document.stableID, "half-covered-sample")
         XCTAssertEqual(half.document.title, "半覆盖测试夹具（仅用于验证 mixed 来源模式）")
         let chunk = half.chunks[0]
-        XCTAssertEqual(chunk.id, "half-covered-sample/half-q1")
+        XCTAssertEqual(chunk.id, "json/half-covered-sample/half-q1")
         XCTAssertEqual(chunk.itemTitle, "ATP and cellular respiration")
         XCTAssertEqual(chunk.question, "Why do cells need ATP, and how do they make most of it?")
         XCTAssertEqual(chunk.aliases.count, 2)
@@ -110,7 +110,7 @@ final class KnowledgeImporterTests: XCTestCase {
         let main = try KnowledgeImporter.importJSON(data: mainData)
         XCTAssertEqual(main.chunks.count, 7)
         XCTAssertFalse(main.chunks.contains(where: { $0.id.contains("half-q1") }))
-        let bio = try XCTUnwrap(main.chunks.first(where: { $0.id == "biology-midterm-sample/bio-q12" }))
+        let bio = try XCTUnwrap(main.chunks.first(where: { $0.id == "json/biology-midterm-sample/bio-q12" }))
         XCTAssertEqual(bio.question, "What is the difference between mitosis and meiosis?")
     }
 
@@ -125,16 +125,16 @@ final class KnowledgeImporterTests: XCTestCase {
         """
         let result = try KnowledgeImporter.importJSON(data: packJSON(items: items), now: fixedNow)
 
-        let noteChunks = result.chunks.filter { $0.id.hasPrefix("test-pack/long-note") }
+        let noteChunks = result.chunks.filter { $0.id.hasPrefix("json/test-pack/long-note") }
         XCTAssertGreaterThanOrEqual(noteChunks.count, 2, "超长 JSON note 必须由 KnowledgeChunker 拆成多块")
 
-        XCTAssertEqual(result.chunks.first?.id, "test-pack/q1")
-        XCTAssertEqual(result.chunks.last?.id, "test-pack/q2")
+        XCTAssertEqual(result.chunks.first?.id, "json/test-pack/q1")
+        XCTAssertEqual(result.chunks.last?.id, "json/test-pack/q2")
         XCTAssertEqual(result.chunks.map(\.order), Array(0..<result.chunks.count), "order 必须跨 item 连续")
         XCTAssertEqual(Set(result.chunks.map(\.id)).count, result.chunks.count, "chunk ID 必须唯一")
 
         let expectedIDs = (0..<noteChunks.count).map { index in
-            index == 0 ? "test-pack/long-note" : "test-pack/long-note#chunk-\(index)"
+            index == 0 ? "json/test-pack/long-note" : "json/test-pack/long-note#chunk-\(index)"
         }
         XCTAssertEqual(noteChunks.map(\.id), expectedIDs)
         XCTAssertEqual(noteChunks.map(\.order), Array(1..<(1 + noteChunks.count)))
@@ -157,15 +157,34 @@ final class KnowledgeImporterTests: XCTestCase {
         }
     }
 
-    func testJSONNoteChunkIDConflictWithExplicitItemIDRejected() {
+    func testCrossPackChunkIDsAreUnambiguousAndEscaped() throws {
+        func pack(id: String, itemID: String, text: String) -> Data {
+            Data("{\"schemaVersion\":1,\"id\":\"\(id)\",\"title\":\"T\",\"items\":[{\"id\":\"\(itemID)\",\"type\":\"note\",\"text\":\"\(text)\"}]}".utf8)
+        }
+        let first = try KnowledgeImporter.importJSON(data: pack(id: "a", itemID: "b/c", text: "First."))
+        let second = try KnowledgeImporter.importJSON(data: pack(id: "a/b", itemID: "c", text: "Second."))
+        let third = try KnowledgeImporter.importJSON(data: pack(id: "a%2Fb", itemID: "c", text: "Third."))
+
+        // 旧实现会拼出相同的 "a/b/c"；现在分隔符与 % 都被转义/命名空间化，互不冲突。
+        XCTAssertEqual(first.chunks[0].id, "json/a/b%2Fc")
+        XCTAssertEqual(second.chunks[0].id, "json/a%2Fb/c")
+        XCTAssertEqual(third.chunks[0].id, "json/a%252Fb/c")
+        XCTAssertEqual(Set([first, second, third].map { $0.chunks[0].id }).count, 3)
+    }
+
+    func testNoteChunkSuffixDoesNotCollideWithExplicitEscapedItemID() throws {
         let items = """
         {"id":"long-note","type":"note","title":"Long","text":"\(jsonEscaped(longNoteText(paragraphs: 4)))"},
-        {"id":"long-note#chunk-1","type":"note","title":"Conflict","text":"Another note."}
+        {"id":"long-note#chunk-1","type":"note","title":"Explicit","text":"Another note."}
         """
-        let expected = KnowledgeImportError.chunkIDConflict(index: 2, id: "test-pack/long-note#chunk-1")
-        assertThrows(try KnowledgeImporter.importJSON(data: packJSON(items: items)), expected: expected)
-        XCTAssertTrue(expected.errorDescription?.contains("chunk ID") ?? false)
-        XCTAssertTrue(expected.errorDescription?.contains("冲突") ?? false)
+        let result = try KnowledgeImporter.importJSON(data: packJSON(items: items))
+        let ids = result.chunks.map(\.id)
+        XCTAssertEqual(Set(ids).count, ids.count)
+        XCTAssertTrue(ids.contains("json/test-pack/long-note"))
+        XCTAssertTrue(ids.contains("json/test-pack/long-note#chunk-1"))
+        XCTAssertTrue(ids.contains("json/test-pack/long-note%23chunk-1"), "显式 item id 中的 # 必须被转义，避免与 note 拆分后缀冲突")
+        XCTAssertEqual(result.chunks.count, 5)
+        XCTAssertEqual(result.chunks.last?.id, "json/test-pack/long-note%23chunk-1")
     }
 
     // MARK: - Markdown / TXT
@@ -184,7 +203,7 @@ final class KnowledgeImporterTests: XCTestCase {
         XCTAssertEqual(result.document.rawText, text)
         XCTAssertEqual(result.document.importedAt, fixedNow)
         XCTAssertTrue(result.document.isEnabled)
-        XCTAssertTrue(result.document.stableID.hasPrefix("md-lecture-notes.sample-"))
+        XCTAssertTrue(result.document.stableID.hasPrefix("text/md/lecture-notes.sample/"))
         XCTAssertGreaterThan(result.chunks.count, 1)
 
         let titles = Set(result.chunks.compactMap(\.itemTitle))
@@ -205,7 +224,7 @@ final class KnowledgeImporterTests: XCTestCase {
             XCTAssertTrue(chunk.aliases.isEmpty)
             XCTAssertEqual(chunk.documentID, result.document.id)
             XCTAssertEqual(chunk.documentTitle, result.document.title)
-            XCTAssertEqual(chunk.id, "\(result.document.stableID)#chunk-\(chunk.order)")
+            XCTAssertEqual(chunk.id, "\(result.document.stableID)/chunk-\(chunk.order)")
         }
 
         let sleep = try XCTUnwrap(result.chunks.first(where: { $0.itemTitle == "Sleep and memory" }))
@@ -243,6 +262,24 @@ final class KnowledgeImporterTests: XCTestCase {
         XCTAssertEqual(first.chunks.map(\.id), second.chunks.map(\.id))
         XCTAssertNotEqual(first.document.stableID, changed.document.stableID)
         XCTAssertNotEqual(first.document.id, second.document.id)
+    }
+
+    func testSameContentDifferentFileFormatsHaveDifferentStableAndChunkIDs() throws {
+        let content = "# Cells\n\nCells store energy in ATP and release it when needed."
+        let md = try KnowledgeImporter.importMarkdown(text: content, fileName: "notes.md", now: fixedNow)
+        let markdown = try KnowledgeImporter.importMarkdown(text: content, fileName: "notes.markdown", now: fixedNow)
+        let txt = try KnowledgeImporter.importText(text: content, fileName: "notes.txt", now: fixedNow)
+
+        XCTAssertTrue(md.document.stableID.hasPrefix("text/md/notes/"))
+        XCTAssertTrue(markdown.document.stableID.hasPrefix("text/markdown/notes/"))
+        XCTAssertTrue(txt.document.stableID.hasPrefix("text/txt/notes/"))
+        XCTAssertEqual(Set([md, markdown, txt].map { $0.document.stableID }).count, 3, "同内容同标题不同格式不得共用 stableID")
+
+        let allChunkIDs = [md, markdown, txt].flatMap { $0.chunks.map(\.id) }
+        XCTAssertEqual(Set(allChunkIDs).count, allChunkIDs.count, "不同格式的 chunk ID 也不得冲突")
+        XCTAssertEqual(allChunkIDs.count, 3)
+        // 内容哈希部分仍一致，仅格式命名空间不同
+        XCTAssertEqual(md.document.stableID.split(separator: "/").last, txt.document.stableID.split(separator: "/").last)
     }
 
     func testLongMarkdownRespectsHardLimitAndKeepsOverlap() throws {

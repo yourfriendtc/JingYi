@@ -617,6 +617,126 @@ final class AnswerPromptBuilderTests: XCTestCase {
         XCTAssertLessThanOrEqual(blockCount, 8)
     }
 
+    // MARK: - Truncated candidate substantive-body budget boundary
+
+    private func noteHit(promptID: String, title: String = "A", bodyCount: Int) -> KnowledgeHit {
+        let note = makeChunk(
+            id: "budget-\(promptID)",
+            itemTitle: title,
+            question: nil,
+            aliases: [],
+            keywords: [],
+            answerZh: nil,
+            answerEn: nil,
+            body: String(repeating: "x", count: bodyCount)
+        )
+        return makeHit(note, promptID: promptID)
+    }
+
+    /// NOTE 候选块长度：[P1]\n + TITLE: <title>\n + TYPE: NOTE\n + TEXT:\n + body。
+    private func noteBlockLength(title: String = "A", bodyCount: Int = 0) -> Int {
+        30 + title.count + bodyCount
+    }
+
+    /// 前 4 个候选占用 5948 字符，使第 5 个候选的总预算剩余恰好 50（> 40 但只可能截出头部）。
+    private func sixThousandBudgetHits(fifth: KnowledgeHit) -> [KnowledgeHit] {
+        var hits: [KnowledgeHit] = []
+        for index in 1...3 {
+            hits.append(noteHit(promptID: "P\(index)", bodyCount: 1500 - noteBlockLength()))
+        }
+        hits.append(noteHit(promptID: "P4", bodyCount: 1442 - noteBlockLength()))
+        hits.append(fifth)
+        return hits
+    }
+
+    func testTruncatedCandidateWithoutSubstantiveAnswerIsNotAppended() throws {
+        let qa = makeChunk(
+            id: "budget-qa5",
+            itemTitle: "A",
+            question: String(repeating: "Q", count: 80),
+            aliases: [],
+            keywords: [],
+            answerZh: "真实答案正文",
+            answerEn: "REAL_ANSWER_BODY",
+            body: "真实答案正文\nREAL_ANSWER_BODY"
+        )
+        let hits = sixThousandBudgetHits(fifth: makeHit(qa, promptID: "P5"))
+        let input = AnswerPromptInput(
+            kind: .question,
+            targetEnglish: "Question?",
+            targetChinese: "问题？",
+            candidates: hits
+        )
+        let section = try XCTUnwrap(candidateSection(of: AnswerPromptBuilder.build(input)[1].content))
+
+        for index in 1...4 {
+            XCTAssertTrue(section.contains("[P\(index)]"), "P\(index) 应完整保留")
+        }
+        XCTAssertFalse(section.contains("[P5]"), "剩余 50 字符只够头部、不含答案正文，不应追加截断候选")
+        XCTAssertFalse(section.contains("REAL_ANSWER_BODY"))
+        XCTAssertFalse(section.contains("真实答案正文"))
+        XCTAssertFalse(section.contains(AnswerPromptBuilder.truncationMarker))
+    }
+
+    func testTruncatedCandidateWithOnlyNoteHeaderIsNotAppended() throws {
+        // 标题 60 字符 + 头部共 90 字符，截断后仅保留 44 字符，仍只是 [P5]/TITLE，不含 TEXT 正文。
+        let fifth = noteHit(promptID: "P5", title: String(repeating: "T", count: 60), bodyCount: 120)
+        let hits = sixThousandBudgetHits(fifth: fifth)
+        let input = AnswerPromptInput(
+            kind: .question,
+            targetEnglish: "Question?",
+            targetChinese: "问题？",
+            candidates: hits
+        )
+        let section = try XCTUnwrap(candidateSection(of: AnswerPromptBuilder.build(input)[1].content))
+
+        XCTAssertTrue(section.contains("[P4]"))
+        XCTAssertFalse(section.contains("[P5]"))
+        XCTAssertFalse(section.contains("TITLE: TTTT"))
+        XCTAssertFalse(section.contains(AnswerPromptBuilder.truncationMarker))
+    }
+
+    func testTruncatedCandidateRetainingSubstantiveBodyIsAppended() throws {
+        // 剩余 50：保留前缀 44 字符 = 头部 31 + 13 个正文 x，再追加截断标记。
+        let hits = sixThousandBudgetHits(fifth: noteHit(promptID: "P5", bodyCount: 100))
+        let input = AnswerPromptInput(
+            kind: .question,
+            targetEnglish: "Question?",
+            targetChinese: "问题？",
+            candidates: hits
+        )
+        let section = try XCTUnwrap(candidateSection(of: AnswerPromptBuilder.build(input)[1].content))
+
+        for index in 1...5 {
+            XCTAssertTrue(section.contains("[P\(index)]"), "P\(index) 应包含")
+        }
+        XCTAssertEqual(occurrences(of: "TYPE: NOTE", in: section), 5)
+        XCTAssertEqual(section.count, AnswerPromptBuilder.maxCandidatesTotalChars)
+        XCTAssertTrue(section.hasSuffix(AnswerPromptBuilder.truncationMarker))
+        XCTAssertTrue(section.contains("TEXT:\n" + String(repeating: "x", count: 13) + AnswerPromptBuilder.truncationMarker))
+    }
+
+    func testRemainingBudgetAtMost40StopsAppending() throws {
+        // P4 块长 1452：3*1500 + 3 个分隔? 计算 used = 1500 + 1502 + 1502 + (2 + 1452) = 5958，剩余 40。
+        var hits: [KnowledgeHit] = []
+        for index in 1...3 {
+            hits.append(noteHit(promptID: "P\(index)", bodyCount: 1500 - noteBlockLength()))
+        }
+        hits.append(noteHit(promptID: "P4", bodyCount: 1452 - noteBlockLength()))
+        hits.append(noteHit(promptID: "P5", bodyCount: 100))
+        let input = AnswerPromptInput(
+            kind: .question,
+            targetEnglish: "Question?",
+            targetChinese: "问题？",
+            candidates: hits
+        )
+        let section = try XCTUnwrap(candidateSection(of: AnswerPromptBuilder.build(input)[1].content))
+
+        XCTAssertEqual(occurrences(of: "TYPE: NOTE", in: section), 4)
+        XCTAssertFalse(section.contains("[P5]"))
+        XCTAssertFalse(section.contains(AnswerPromptBuilder.truncationMarker))
+    }
+
     // MARK: - Leakage / injection / Codable
 
     func testPromptDoesNotLeakInternalChunkIDOrDocumentUUID() {

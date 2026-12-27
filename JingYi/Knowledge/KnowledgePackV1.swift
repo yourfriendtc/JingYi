@@ -121,7 +121,7 @@ enum KnowledgePackV1 {
             let itemTitle = try optionalString(item["title"], field: "title", index: index)
             let aliases = try optionalStringArray(item["aliases"], field: "aliases", index: index)
             let keywords = try optionalStringArray(item["keywords"], field: "keywords", index: index)
-            let chunkIDBase = "\(packID)/\(itemID)"
+            let chunkIDBase = KnowledgeID.jsonChunkBase(packID: packID, itemID: itemID)
 
             switch type {
             case "qa":
@@ -157,7 +157,7 @@ enum KnowledgePackV1 {
                     throw KnowledgeImportError.invalidItem(index: index, reason: "text 无法分块")
                 }
                 for (draftIndex, draft) in drafts.enumerated() {
-                    let chunkID = draftIndex == 0 ? chunkIDBase : "\(chunkIDBase)#chunk-\(draftIndex)"
+                    let chunkID = KnowledgeID.noteChunkID(base: chunkIDBase, index: draftIndex)
                     try registerChunkID(chunkID, index: index, seen: &seenChunkIDs)
                     chunks.append(KnowledgeChunk(
                         id: chunkID,

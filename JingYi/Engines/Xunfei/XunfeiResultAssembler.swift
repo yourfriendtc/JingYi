@@ -469,9 +469,12 @@ struct XunfeiResultAssembler {
             windowElapsed = false
         }
         if updated.chineseFinal || windowElapsed {
+            // 所有发 final 的路径：先按句序 flush 更老的 draining 句，再发当前句，保证 final 顺序。
+            var events = flushAllDraining()
             closedKeys.insert(updated.key)
             let id = updated.id ?? UUID()
-            return [CaptionSnapshot(id: id, english: updated.english, chinese: updated.chinese, isFinal: true)]
+            events.append(CaptionSnapshot(id: id, english: updated.english, chinese: updated.chinese, isFinal: true))
+            return events
         }
         draining.append(updated)
         return []
@@ -488,11 +491,18 @@ struct XunfeiResultAssembler {
     }
 
     private mutating func finalizeDraining(at index: Int) -> [CaptionSnapshot] {
-        let sentence = draining.remove(at: index)
-        closedKeys.insert(sentence.key)
-        guard !sentence.english.isEmpty else { return [] }
-        let id = sentence.id ?? UUID()
-        return [CaptionSnapshot(id: id, english: sentence.english, chinese: sentence.chinese, isFinal: true)]
+        // 先 flush 比目标更老的 draining 句（0..<index），再发目标句，保持句序。
+        let older = Array(draining.prefix(index))
+        let target = draining[index]
+        draining.removeFirst(index + 1)
+        var events: [CaptionSnapshot] = []
+        for sentence in older + [target] {
+            closedKeys.insert(sentence.key)
+            guard !sentence.english.isEmpty else { continue }
+            let id = sentence.id ?? UUID()
+            events.append(CaptionSnapshot(id: id, english: sentence.english, chinese: sentence.chinese, isFinal: true))
+        }
+        return events
     }
 
     private mutating func flushAllDraining() -> [CaptionSnapshot] {

@@ -166,6 +166,12 @@ Rules for the content:
 
     // MARK: - Candidates
 
+    private struct RenderedCandidate {
+        let text: String
+        /// 实质正文（QA 的非空 answerZh/answerEn；NOTE 的 body）在 text 中的 Character 偏移范围。
+        let substantiveRanges: [Range<Int>]
+    }
+
     private static func renderCandidates(_ candidates: [KnowledgeHit]) -> String {
         // 先过滤没有任何实质内容的空壳候选，再取前 8 个，避免空壳占用候选位并浪费字符预算。
         let selected = Array(candidates.filter { hasUsableContent($0.chunk) }.prefix(maxCandidateCount))
@@ -176,7 +182,8 @@ Rules for the content:
         let separatorCount = candidateSeparator.count
 
         for hit in selected {
-            var block = renderCandidate(hit)
+            let candidate = renderCandidate(hit)
+            var block = candidate.text
             if block.count > maxCandidateChars {
                 block = truncateWithMarker(block, limit: maxCandidateChars)
             }
@@ -196,13 +203,47 @@ Rules for the content:
                 usedChars += addition
             } else {
                 let remaining = maxCandidatesTotalChars - usedChars - separatorCount
-                if remaining > 40 {
+                // 截断后的候选必须仍保留实质正文（答案 / 笔记正文），否则只会有 [Pn]/TITLE 等头部：
+                // 此时不纳入该候选并停止追加。
+                if remaining > 40,
+                   retainsSubstantiveContent(candidate, displayedTextCount: block.count, limit: remaining) {
                     blocks.append(truncateWithMarker(block, limit: remaining))
                 }
                 break
             }
         }
         return blocks.joined(separator: candidateSeparator)
+    }
+
+    private static func truncationPrefixLength(for textCount: Int, limit: Int) -> Int {
+        guard limit > 0 else { return 0 }
+        guard textCount > limit else { return textCount }
+        if limit <= truncationMarker.count { return limit }
+        return limit - truncationMarker.count
+    }
+
+    /// 候选按 `limit` 截断（追加截断标记）后，是否至少保留了非空白的实质正文。
+    private static func retainsSubstantiveContent(
+        _ candidate: RenderedCandidate,
+        displayedTextCount: Int,
+        limit: Int
+    ) -> Bool {
+        let kept = truncationPrefixLength(for: displayedTextCount, limit: limit)
+        guard kept > 0 else { return false }
+        let text = candidate.text
+        let keptEnd = min(kept, text.count)
+        for range in candidate.substantiveRanges {
+            let lower = max(0, min(range.lowerBound, text.count))
+            let upper = min(range.upperBound, keptEnd)
+            guard upper > lower else { continue }
+            let startIndex = text.index(text.startIndex, offsetBy: lower)
+            let endIndex = text.index(text.startIndex, offsetBy: upper)
+            let slice = text[startIndex..<endIndex]
+            if !slice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return true
+            }
+        }
+        return false
     }
 
     /// 候选是否含有可提供给模型的实质内容。
@@ -219,7 +260,7 @@ Rules for the content:
         return !body.isEmpty
     }
 
-    private static func renderCandidate(_ hit: KnowledgeHit) -> String {
+    private static func renderCandidate(_ hit: KnowledgeHit) -> RenderedCandidate {
         let chunk = hit.chunk
         let rawTitle = chunk.itemTitle.flatMap { $0.isEmpty ? nil : $0 } ?? chunk.documentTitle
         let title = singleLine(rawTitle)
@@ -228,28 +269,32 @@ Rules for the content:
         if !question.isEmpty {
             let aliases = chunk.aliases.isEmpty ? "none" : chunk.aliases.joined(separator: " | ")
             let keywords = chunk.keywords.isEmpty ? "none" : chunk.keywords.joined(separator: ", ")
-            let answerZh = (chunk.answerZh?.isEmpty == false) ? chunk.answerZh! : "(not provided)"
-            let answerEn = (chunk.answerEn?.isEmpty == false) ? chunk.answerEn! : "(not provided)"
-            return """
-            [\(hit.promptID)]
-            TITLE: \(title)
-            TYPE: QA
-            QUESTION: \(question)
-            ALIASES: \(aliases)
-            KEYWORDS: \(keywords)
-            PREPARED ANSWER — 中文:
-            \(answerZh)
-            PREPARED ANSWER — English:
-            \(answerEn)
-            """
+            var text = "[\(hit.promptID)]\nTITLE: \(title)\nTYPE: QA\nQUESTION: \(question)\nALIASES: \(aliases)\nKEYWORDS: \(keywords)\nPREPARED ANSWER — 中文:\n"
+            var substantiveRanges: [Range<Int>] = []
+            if let answerZh = chunk.answerZh, !answerZh.isEmpty {
+                let start = text.count
+                text += answerZh
+                substantiveRanges.append(start..<(start + answerZh.count))
+            } else {
+                text += "(not provided)"
+            }
+            text += "\nPREPARED ANSWER — English:\n"
+            if let answerEn = chunk.answerEn, !answerEn.isEmpty {
+                let start = text.count
+                text += answerEn
+                substantiveRanges.append(start..<(start + answerEn.count))
+            } else {
+                text += "(not provided)"
+            }
+            return RenderedCandidate(text: text, substantiveRanges: substantiveRanges)
         } else {
-            return """
-            [\(hit.promptID)]
-            TITLE: \(title)
-            TYPE: NOTE
-            TEXT:
-            \(chunk.body)
-            """
+            let header = "[\(hit.promptID)]\nTITLE: \(title)\nTYPE: NOTE\nTEXT:\n"
+            let bodyStart = header.count
+            let text = header + chunk.body
+            return RenderedCandidate(
+                text: text,
+                substantiveRanges: [bodyStart..<(bodyStart + chunk.body.count)]
+            )
         }
     }
 

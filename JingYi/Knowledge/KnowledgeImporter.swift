@@ -23,6 +23,8 @@ enum KnowledgeImporter {
             throw KnowledgeImportError.fileTooLarge
         }
         let title = titleFromFileName(fileName)
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        let format = ext.isEmpty ? "md" : ext
         let drafts = KnowledgeChunker.chunk(markdown: text, documentTitle: title)
         guard !drafts.isEmpty else {
             throw KnowledgeImportError.emptyContent
@@ -31,7 +33,11 @@ enum KnowledgeImporter {
         let normalizedForHash = text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
-        let stableID = "md-\(title)-\(contentHash(normalizedForHash))"
+        let stableID = KnowledgeID.textDocumentStableID(
+            format: format,
+            title: title,
+            contentHash: contentHash(normalizedForHash)
+        )
         let document = PreparedDocument(
             stableID: stableID,
             title: title,
@@ -44,7 +50,7 @@ enum KnowledgeImporter {
         var chunks: [KnowledgeChunk] = []
         for (order, draft) in drafts.enumerated() {
             chunks.append(KnowledgeChunk(
-                id: "\(stableID)#chunk-\(order)",
+                id: KnowledgeID.textChunkID(documentStableID: stableID, order: order),
                 documentID: document.id,
                 documentTitle: title,
                 itemTitle: draft.sectionTitle,

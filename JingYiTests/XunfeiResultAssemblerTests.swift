@@ -274,6 +274,57 @@ final class XunfeiResultAssemblerTests: XCTestCase {
         XCTAssertEqual(assembler.tick(now: t0.addingTimeInterval(1.0)), [])
     }
 
+    func testThreeSentenceFinalOrderFlushesOlderDrainingBeforeCurrentFinal() throws {
+        var assembler = XunfeiResultAssembler(alignmentWindow: 0.25)
+        let t0 = start
+        _ = assembler.ingestRecognition(rec("s1", "One."), now: t0)
+        _ = assembler.ingestRecognition(rec("s1", "", isFinal: true), now: t0.addingTimeInterval(0.01))
+        _ = assembler.ingestRecognition(rec("s2", "Two."), now: t0.addingTimeInterval(0.05)) // s1 进入 draining
+        XCTAssertEqual(assembler.drainingCount, 1)
+        let s2Translation = assembler.ingestTranslation(trans("s2", "第二句。", isFinal: true), now: t0.addingTimeInterval(0.06))
+        XCTAssertTrue(s2Translation.allSatisfy { !$0.isFinal }, "s2 仅译文 final，英文尚未 final，不应成句")
+        XCTAssertEqual(assembler.currentSentenceKey, "s2")
+
+        // s3 开始：retireCurrent(s2) 时 s2 已就绪（chineseFinal=true）→ 必须先 flush 更老的 s1，再发 s2 final，再发 s3 partial。
+        let switchEvents = assembler.ingestRecognition(rec("s3", "Three."), now: t0.addingTimeInterval(0.07))
+        XCTAssertEqual(switchEvents.count, 3)
+        XCTAssertEqual(switchEvents[0].english, "One.")
+        XCTAssertTrue(switchEvents[0].isFinal)
+        XCTAssertEqual(switchEvents[0].chinese, "")
+        XCTAssertEqual(switchEvents[1].english, "Two.")
+        XCTAssertTrue(switchEvents[1].isFinal)
+        XCTAssertEqual(switchEvents[1].chinese, "第二句。")
+        XCTAssertEqual(switchEvents[2].english, "Three.")
+        XCTAssertFalse(switchEvents[2].isFinal)
+        XCTAssertNotEqual(switchEvents[0].id, switchEvents[1].id)
+        XCTAssertEqual(switchEvents[2].id, assembler.currentID)
+        XCTAssertEqual(assembler.drainingCount, 0)
+        XCTAssertEqual(assembler.currentSentenceKey, "s3")
+    }
+
+    func testLateTranslationForMiddleDrainingSentenceFlushesOlderDrainingFirst() {
+        var assembler = XunfeiResultAssembler(alignmentWindow: 0.25)
+        let t0 = start
+        _ = assembler.ingestRecognition(rec("s1", "One."), now: t0)
+        _ = assembler.ingestRecognition(rec("s1", "", isFinal: true), now: t0.addingTimeInterval(0.01))
+        _ = assembler.ingestRecognition(rec("s2", "Two."), now: t0.addingTimeInterval(0.05)) // s1 draining
+        _ = assembler.ingestRecognition(rec("s2", "", isFinal: true), now: t0.addingTimeInterval(0.06))
+        _ = assembler.ingestRecognition(rec("s3", "Three."), now: t0.addingTimeInterval(0.07)) // s2 draining
+        XCTAssertEqual(assembler.drainingCount, 2)
+        XCTAssertEqual(assembler.currentSentenceKey, "s3")
+
+        // s2 的迟到译文到达：必须先 flush 更老的 s1，再发 s2 final；s3 不受影响。
+        let events = assembler.ingestTranslation(trans("s2", "第二句。", isFinal: true), now: t0.addingTimeInterval(0.08))
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(events.map(\.english), ["One.", "Two."])
+        XCTAssertEqual(events.map(\.chinese), ["", "第二句。"])
+        XCTAssertTrue(events.allSatisfy(\.isFinal))
+        XCTAssertEqual(assembler.drainingCount, 0)
+        XCTAssertEqual(assembler.currentSentenceKey, "s3")
+        XCTAssertEqual(assembler.english, "Three.")
+        XCTAssertEqual(assembler.chinese, "")
+    }
+
     func testNewerSentenceFinalFlushesOlderDrainingSentenceFirst() {
         var assembler = XunfeiResultAssembler(alignmentWindow: 0.25)
         let t0 = start

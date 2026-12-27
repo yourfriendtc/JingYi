@@ -45,11 +45,13 @@ def read(path: Path) -> str:
 REQUIRED = [
     "JingYi/Engines/Xunfei/XunfeiResultAssembler.swift",
     "JingYi/Engines/Xunfei/XunfeiAuth.swift",
+    "JingYi/Knowledge/KnowledgeID.swift",
     "JingYi/Knowledge/KnowledgePackV1.swift",
     "JingYi/Knowledge/KnowledgeChunker.swift",
     "JingYi/Knowledge/KnowledgeImporter.swift",
     "JingYi/Session/ParagraphAggregator.swift",
     "JingYi/AI/AnswerPromptBuilder.swift",
+    "JingYiTests/KnowledgeIDTests.swift",
     "JingYiTests/XunfeiResultAssemblerTests.swift",
     "JingYiTests/Fixtures/XunfeiSyntheticFixtures.swift",
     "JingYiTests/KnowledgeImporterTests.swift",
@@ -238,6 +240,8 @@ check("secret audit: no secret-like literals in app sources", not secret_hits, r
 asm = read(ROOT / "JingYi/Engines/Xunfei/XunfeiResultAssembler.swift")
 check("assembler: both fragment types carry sentenceKey", asm.count("var sentenceKey: String") >= 2)
 check("assembler: SentenceState + closedKeys + draining state machine", "private struct SentenceState" in asm and "private var closedKeys: Set<String>" in asm and "private var draining: [SentenceState]" in asm and "private mutating func retireCurrent" in asm)
+check("assembler: retireCurrent flushes older draining before current final", "var events = flushAllDraining()" in asm and "closedKeys.insert(updated.key)" in asm)
+check("assembler: finalizeDraining flushes older draining prefix first", "let older = Array(draining.prefix(index))" in asm and "for sentence in older + [target]" in asm)
 check("assembler: identity-based closed sentence check", "if closedKeys.contains(key)" in asm)
 check("assembler: no text-based final suppression remains", all(token not in asm for token in ("lastFinalized", "incoming == last.english", "incoming == last.chinese", "incoming == last.chinese")))
 check("assembler: rpl validation and rejection outcome", "static func isValidReplacement" in asm and "case rejectedReplacement" in asm and "guard Self.isValidReplacement" in asm)
@@ -250,8 +254,11 @@ asm_tests = read(ROOT / "JingYiTests/XunfeiResultAssemblerTests.swift")
 check("assembler tests use rec()/trans() helpers with sentenceKey", "sentenceKey: key" in asm_tests and "XunfeiRecognitionFragment(sentenceKey: sentenceKey" in asm_tests)
 
 pack = read(ROOT / "JingYi/Knowledge/KnowledgePackV1.swift")
+knowledge_id = read(ROOT / "JingYi/Knowledge/KnowledgeID.swift")
 check("pack: JSON note calls KnowledgeChunker", "KnowledgeChunker.chunk(markdown: text, documentTitle: packTitle)" in pack)
-check("pack: note chunk IDs unique + order via chunks.count", 'let chunkID = draftIndex == 0 ? chunkIDBase : "\\(chunkIDBase)#chunk-\\(draftIndex)"' in pack and "registerChunkID(chunkID, index: index, seen: &seenChunkIDs)" in pack and "order: chunks.count" in pack)
+check("pack: namespaced/escaped chunk IDs via KnowledgeID", "KnowledgeID.jsonChunkBase(packID: packID, itemID: itemID)" in pack and "KnowledgeID.noteChunkID(base: chunkIDBase, index: draftIndex)" in pack)
+check("knowledge ID: namespaces + component escaping", "static func encodeComponent" in knowledge_id and 'static let jsonNamespace = "json"' in knowledge_id and 'static let textNamespace = "text"' in knowledge_id and '"\\(jsonNamespace)/\\(encodeComponent(packID))/\\(encodeComponent(itemID))"' in knowledge_id and '"\\(textNamespace)/\\(encodeComponent(format))/\\(encodeComponent(title))/\\(contentHash)"' in knowledge_id)
+check("pack: note chunk IDs unique + order via chunks.count", "registerChunkID(chunkID, index: index, seen: &seenChunkIDs)" in pack and "order: chunks.count" in pack)
 check("pack: chunkIDConflict error exists", "case chunkIDConflict(index: Int, id: String)" in pack and "与已有 chunk 冲突" in pack and "private static func registerChunkID" in pack)
 check("pack: optional + required type validators", all(token in pack for token in ("private static func requiredString", "private static func optionalString(", "private static func optionalStringArray", "必须为字符串数组", "必须为字符串")))
 check("pack: note title inheritance", "itemTitle: draft.sectionTitle ?? itemTitle" in pack)
@@ -260,6 +267,8 @@ importer = read(ROOT / "JingYi/Knowledge/KnowledgeImporter.swift")
 import_md_match = re.search(r"static func importMarkdown\([\s\S]*?\n    \}", importer)
 check("importer: markdown/text entry checks 10MB by utf8.count", bool(import_md_match) and "text.utf8.count <= maxFileSize" in import_md_match.group(0) and "KnowledgeImportError.fileTooLarge" in import_md_match.group(0))
 check("importer: importText delegates to importMarkdown", "try importMarkdown(text: text, fileName: fileName, now: now)" in importer)
+check("importer: markdown stableID includes format/title/hash via KnowledgeID", "KnowledgeID.textDocumentStableID(" in importer and "format: format" in importer and "KnowledgeID.textChunkID(documentStableID: stableID, order: order)" in importer and 'let format = ext.isEmpty ? "md" : ext' in importer)
+check("importer: old ambiguous md-<title>-<hash> stableID removed", '"md-\\(title)-' not in importer)
 
 chunker = read(ROOT / "JingYi/Knowledge/KnowledgeChunker.swift")
 check("chunker: pack reserves overlap budget", "overlapReserve" in chunker and "packMaxChars" in chunker and "targetLimit" in chunker)
@@ -279,6 +288,7 @@ builder = read(ROOT / "JingYi/AI/AnswerPromptBuilder.swift")
 check("builder: context strips protocol tags", "stripProtocolTags(caption.english)" in builder and "stripProtocolTags(caption.chinese)" in builder and "static func stripProtocolTags" in builder)
 check("builder: empty shell candidates filtered before limit", "candidates.filter { hasUsableContent($0.chunk) }.prefix(maxCandidateCount)" in builder and "private static func hasUsableContent" in builder)
 check("builder: blank question falls back to NOTE branch", 'let question = chunk.question?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""' in builder and "if !question.isEmpty {" in builder)
+check("builder: truncated budget candidate requires substantive body", "retainsSubstantiveContent(candidate, displayedTextCount: block.count, limit: remaining)" in builder and "private static func retainsSubstantiveContent" in builder and "private struct RenderedCandidate" in builder and "substantiveRanges" in builder)
 
 # ---------------------------------------------------------------- 5. Python recomputation of auth vectors
 HOST = "ws-api.xf-yun.com"
@@ -325,6 +335,8 @@ REQUIRED_TESTS = {
         "testLateOldTranslationFinalizesOldSentenceWithoutLeakingIntoNewSentence",
         "testRetiredSentenceFinalizesByAlignmentWindowIfTranslationNeverArrives",
         "testNewerSentenceFinalFlushesOlderDrainingSentenceFirst",
+        "testThreeSentenceFinalOrderFlushesOlderDrainingBeforeCurrentFinal",
+        "testLateTranslationForMiddleDrainingSentenceFlushesOlderDrainingFirst",
         "testLateRecognitionForClosedSentenceIsIgnored",
         "testInvalidReplacementNeverSetsFinal",
         "testTranslationBeforeRecognitionMergesBySentenceKey",
@@ -333,7 +345,9 @@ REQUIRED_TESTS = {
     ],
     "JingYiTests/KnowledgeImporterTests.swift": [
         "testJSONNoteIsChunkedWithHardLimitInheritedTitleUniqueIDsAndContinuousOrder",
-        "testJSONNoteChunkIDConflictWithExplicitItemIDRejected",
+        "testCrossPackChunkIDsAreUnambiguousAndEscaped",
+        "testNoteChunkSuffixDoesNotCollideWithExplicitEscapedItemID",
+        "testSameContentDifferentFileFormatsHaveDifferentStableAndChunkIDs",
         "testOptionalFieldTypeErrors",
         "testRequiredFieldTypeErrors",
         "testMarkdownAndTextEntryRejectOver10MBByUTF8Bytes",
@@ -341,6 +355,13 @@ REQUIRED_TESTS = {
         "testOverlapSkippedWhenRemainingBudgetBelowMinimum",
         "testImportMainSampleJSON",
         "testImportHalfCoveredSampleAndMainSampleRemainsUnchanged",
+    ],
+    "JingYiTests/KnowledgeIDTests.swift": [
+        "testEncodeComponentEscapesDelimitersAndNonASCII",
+        "testJSONChunkBaseIsNamespacedAndInjective",
+        "testNoteChunkID",
+        "testTextDocumentStableIDIncludesFormatAndEscapedTitle",
+        "testTextChunkIDUsesSlashAndOrder",
     ],
     "JingYiTests/ParagraphAggregatorTests.swift": [
         "testQuestionContextIsCappedAtFourIncludingPending",
@@ -361,6 +382,10 @@ REQUIRED_TESTS = {
         "testAllEmptyShellCandidatesRenderNone",
         "testCandidateWithBlankQuestionRendersAsNote",
         "testCandidateLimitAppliesAfterFilteringEmptyShells",
+        "testTruncatedCandidateWithoutSubstantiveAnswerIsNotAppended",
+        "testTruncatedCandidateWithOnlyNoteHeaderIsNotAppended",
+        "testTruncatedCandidateRetainingSubstantiveBodyIsAppended",
+        "testRemainingBudgetAtMost40StopsAppending",
     ],
 }
 missing_tests: list[str] = []

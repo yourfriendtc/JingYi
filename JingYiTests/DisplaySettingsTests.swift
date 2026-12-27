@@ -115,7 +115,7 @@ final class DisplaySettingsStoreTests: XCTestCase {
         return (defaults, suiteName)
     }
 
-    private func cleanUp(_ defaults: UserDefaults, suiteName: String) {
+    private func cleanUp(_ defaults: UserDefaults, _ suiteName: String) {
         defaults.removePersistentDomain(forName: suiteName)
     }
 

@@ -14,7 +14,7 @@
 | `JingYi/UI/Runtime/SubtitleStageView.swift` | 修改 | 新增 `displaySettings: DisplaySettingsStore`；`body` 读取 `fontScale`；字幕/演示模式/状态提示使用 `DisplayStyle.font` 与 `DisplayStyle` 配色；无硬编码 30/32/15；无 `lineLimit`、`fixedSize` 自动换行不截断；新增 `.onChange(of: displaySettings.fontScale)` 自动滚到底部；仍无任何交互/字号控件 |
 | `JingYi/App/RootView.swift` | 修改 | 持有 `@State displaySettings = DisplaySettingsStore()`；DEBUG 下 `-showDisplaySettings` 打开 `DisplaySettingsView`，否则 `SubtitleStageView(model:displaySettings:)`；Release 占位改用 `DisplayStyle.paper/ink` |
 | `JingYiTests/DisplaySettingsTests.swift` | 新增 | `DisplayStyleTests`（10 个纯逻辑测试）+ `@MainActor DisplaySettingsStoreTests`（4 个持久化测试，独立 UserDefaults suite，测试结束清理） |
-| `.comate/specs/jingyi-display-font-scale/verify_static.py` | 新增 | 本功能静态校验 27 项 |
+| `.comate/specs/jingyi-display-font-scale/verify_static.py` | 新增 | 本功能静态校验 28 项（含 1 项 `cleanUp` 参数标签防回归断言） |
 | `.comate/specs/jingyi-m2-offline-stage/verify_static.py` | 修改 | 舞台/RootView 断言适配共享样式、无控件与 DEBUG 设置入口 |
 | `README.md`、`.comate/specs/*/summary.md` | 修改 | 更新 M1/M2 真实构建与全量单测状态（Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，`0f8c40e`，254/254 `TEST SUCCEEDED`）；README 增加显示设置功能、启动参数、文件树、测试总数 268、静态校验与验证矩阵；修正 UserDefaults 已实际使用（CA92.1） |
 
@@ -32,7 +32,7 @@ M3 复用契约：`AIAnswerColumn` 必须读取同一个 `DisplaySettingsStore.f
 
 | 命令 | 结果 |
 |---|---|
-| `python .comate/specs/jingyi-display-font-scale/verify_static.py` | **27 passed, 0 failed**；268 个测试方法、51 个 Swift 文件；退出码 0 |
+| `python .comate/specs/jingyi-display-font-scale/verify_static.py` | **28 passed, 0 failed**；268 个测试方法、51 个 Swift 文件；退出码 0 |
 | `python .comate/specs/jingyi-m2-offline-stage/verify_static.py` | **34 passed, 0 failed**；退出码 0 |
 | `python .comate/specs/jingyi-m1-rework/verify_static.py` | **57 passed, 0 failed**；退出码 0 |
 | `python .comate/specs/jingyi-m1-pure-logic/verify_static.py` | **22 passed, 0 failed**；退出码 0 |
@@ -42,15 +42,17 @@ M3 复用契约：`AIAnswerColumn` 必须读取同一个 `DisplaySettingsStore.f
 
 ## 4. 提交与 Codemagic 验证状态
 
-- 状态文档更新（README + M1/M2 summary）与显示设置功能一起提交并推送一次到 `main`；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`。
-- **Codemagic 新构建实际结果：待验证**（尚未获得本次提交构建的实际日志；未获得前不声称 `TEST SUCCEEDED`）。需在 Codemagic 的 `iOS Simulator Build and Test` 新构建中确认：构建通过、全部 268 个测试通过、日志 `TEST SUCCEEDED`。
+- 状态文档更新（README + M1/M2 summary）与显示设置功能一起提交并推送一次到 `main`（commit `8b0813f`）；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`。
+- **`8b0813f` 首次 Codemagic 构建实际结果（用户提供日志，2026-12-27）**：环境为 Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器（UDID `6799AEA1-…`）；App target 编译通过（日志仅 4 个 error、1 个无关 destination warning）；`JingYiTests` 编译失败，4 处错误均为 `DisplaySettingsTests.swift:124/144/160/171: error: missing argument label 'suiteName:' in call`——私有辅助函数 `cleanUp(_ defaults: UserDefaults, suiteName: String)` 第二参数带标签，但 4 处调用写成 `cleanUp(defaults, suiteName)`；测试未运行，日志 `** TEST FAILED **`、`Step 4 script 'Run unit tests' exited with status code 65`。
+- **修复**：把辅助函数改为 `private func cleanUp(_ defaults: UserDefaults, _ suiteName: String)`，调用点不变；`verify_static.py` 增加 1 项防回归断言（签名必须为无标签第二参数且调用为 `cleanUp(defaults, suiteName)`），静态校验 28/34/57/22/50 全部通过。
+- **修复后的 Codemagic 新构建实际结果：待验证**（尚未获得修复提交的新构建日志；未获得前不声称 `TEST SUCCEEDED`）。需在 Codemagic 的 `iOS Simulator Build and Test` 新构建中确认：构建通过、全部 268 个测试通过、日志 `TEST SUCCEEDED`。
 
 ## 5. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Codemagic 新构建（本次显示设置改动，预期 268 测试） | **待验证**（等待实际日志） |
-| Xcode 16.4 编译新增 SwiftUI / Observation 代码（`Slider` 绑定、`LazyVGrid`、`onChange(of:)`、`@Observable` store、`CGFloat` 转换） | **待 Codemagic 验证**（本机 Windows 无 Swift 编译器） |
+| Codemagic 新构建（修复 `cleanUp` 参数标签后，预期 268 测试） | **待验证**（`8b0813f` 首次构建 `TEST FAILED` 于测试 target 编译；等待修复提交的实际日志） |
+| Xcode 16.4 编译新增 SwiftUI / Observation 代码（`Slider` 绑定、`LazyVGrid`、`onChange(of:)`、`@Observable` store、`CGFloat` 转换） | **App target 已在 `8b0813f` 构建中编译通过（0 错误 0 警告）**；测试 target 待新构建验证 |
 | 设置页「显示设置」模拟器视觉与交互（四类预览实时变化、换行、四档按钮、恢复标准） | **待验证**（未做模拟器人工验收） |
 | 舞台在 0.80–1.60 放大后的实际布局、自动换行、自动滚底、无截断 | **待验证**（仅静态校验与纯逻辑测试） |
 | 真机音频采集（麦克风权限、AVAudioConverter、中断/路由/切后台） | **待验证**（保持） |

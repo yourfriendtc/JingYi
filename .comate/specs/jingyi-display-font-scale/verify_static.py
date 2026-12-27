@@ -409,6 +409,12 @@ check(
         "accuracy: 0.0001",
     )),
 )
+check(
+    "display test helper cleanUp takes unlabeled suiteName matching call sites (Codemagic 8b0813f compile fix)",
+    "private func cleanUp(_ defaults: UserDefaults, _ suiteName: String)" in tests_file
+    and "cleanUp(defaults, suiteName)" in tests_file
+    and "cleanUp(defaults, suiteName: suiteName)" not in tests_file,
+)
 
 total_test_methods = 0
 for path in swift_files:

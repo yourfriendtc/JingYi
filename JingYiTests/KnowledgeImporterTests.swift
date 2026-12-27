@@ -392,8 +392,8 @@ final class KnowledgeImporterTests: XCTestCase {
 
     func testInvalidSchemaVersion() {
         let data = packJSON(
-            schemaVersion: "2",
-            items: "{\"id\":\"q1\",\"type\":\"qa\",\"question\":\"Q?\",\"answerEn\":\"A.\"}"
+            items: "{\"id\":\"q1\",\"type\":\"qa\",\"question\":\"Q?\",\"answerEn\":\"A.\"}",
+            schemaVersion: "2"
         )
         assertThrows(try KnowledgeImporter.importJSON(data: data), expected: .invalidSchemaVersion)
         XCTAssertTrue(KnowledgeImportError.invalidSchemaVersion.errorDescription?.contains("schemaVersion") ?? false)

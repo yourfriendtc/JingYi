@@ -18,7 +18,7 @@
   - `SpeechTranslationEngine` 协议 + `MockTranslationEngine`（`#if DEBUG`；问句 partial→final + 两条陈述 + 中文 + 模拟重连 + 新会话新 id）；
   - 临时字幕舞台 `SubtitleStageView` / `SubtitleStageModel`（暖纸白/墨绿、最近 3 条、无控件、明显「演示模式」；DEBUG 显示、Release 保留占位）；
   - `XunfeiWireModels` 骨架（请求配置集中且全部标「待验证」、请求帧 0/1/2 状态、响应信封/文本结果解码、`tts_results` 完全忽略、业务/格式错误、归一化 fragment + `sentenceKey` 回退假设，全部合成 fixture 测试）。
-- **GitHub Actions 状态**：已推送的 `iOS Build & Test` 因 GitHub-hosted macOS runner 容量问题排队未分配到 runner（历史上出现 `The job was not acquired by Runner of type hosted even after multiple attempts`）。按用户要求已停止轮询、不修改 workflow、不重复触发；M2 离线改动暂存本地提交、未 push，以免取消正在排队的 run。**实际 CI 编译/测试结果尚未获得。**
+- **GitHub Actions 状态**：`df37309` 的 `iOS Build & Test` 已进入构建（日志显示 Xcode 16.4 / iOS Simulator 18.5 SDK / Debug / x86_64），但结果为 **BUILD FAILED**：失败命令位于 `JingYi/Engines/MockTranslationEngine.swift`（日志片段未包含具体 error 行）。已按代码修复两处高风险点：`Task` 闭包返回 `Void?` 导致 `Task<Void?, Never>` 类型不匹配（改为显式 `Task<Void, Never>` + `_ = await ...`），以及默认 `sleep` 参数改为显式 `@Sendable` 静态闭包；静态校验已重新通过，并已再次 commit + push 触发一次新运行（不修改 workflow、不轮询）。**尚未获得修复后的编译/测试结果，测试步骤此前未执行。**
 - **待验证（未在 Mac/Xcode 上构建与运行）**：`xcodebuild build` 与全部 XCTest 尚未运行。**在 Mac/CI 验证通过前不得视为可编译或测试通过，M1 尚未正式通过。**
 - **未开始**：M2 真实讯飞 adapter/连接与真实验证；M3–M6（DeepSeek、检索、设置向导、真机验收等）。
 
@@ -32,7 +32,7 @@
 | M1 返工遗留修复（KnowledgeID 无歧义 ID / 截断候选实质正文 / 句序 flush） | 已验证（静态校验通过；已推送 commit `2118b5a`） | Xcode/CI 编译与测试结果仍待验证 |
 | M2 离线静态校验（AudioChunk/PCM16Chunker/AudioCaptureService 采集-only/Mock `#if DEBUG`/临时舞台无控件+演示模式/Wire 骨架配置集中+tts 忽略） | 已验证（Windows 上运行 M2 `verify_static.py`，34 项全部通过；全仓 252 个测试方法） | 见 `.comate/specs/jingyi-m2-offline-stage/`；**非编译/运行结果** |
 | M0/M1/M2 源码审计（允许 AVFoundation 仅用于采集；禁止播放/TTS/输出节点/录音文件、Speech、网络、密钥） | 已验证（静态字符串检查） | 每轮继续执行 |
-| GitHub Actions `iOS Build & Test` 实际编译/测试 | **未获得结果（runner 容量排队）** | 已排队 run 因 GitHub-hosted macOS runner 容量问题未分配 runner；按用户要求停止轮询、不改 workflow、不重复触发 |
+| GitHub Actions `iOS Build & Test` 实际编译/测试 | **构建失败（已修复待重跑）；测试未运行** | `df37309` 构建日志显示 `BUILD FAILED`，失败命令位于 `MockTranslationEngine.swift`；已修复并再次推送，等待新运行结果 |
 | Xcode 16+ 打开工程 / `xcodebuild build` | **待验证（需 Mac 或 CI runner）** | 见下方命令 |
 | `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 = 252） | **待验证（需 Mac + iPad 模拟器）** | 未运行 |
 | 讯飞同声传译 英文→中文真实接口 / 真实脱敏 fixture | **待验证（需 Mac + 凭证 + 控制台文档）** | M1 仅签名/URL/assembler 合成测试；M2 仅 `XunfeiWireModels` 骨架与合成 fixture，未接真实接口 |

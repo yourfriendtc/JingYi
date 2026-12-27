@@ -27,7 +27,7 @@ final class MockTranslationEngine: SpeechTranslationEngine {
         self.continuation = cont
     }
 
-    static func defaultSleep(_ seconds: TimeInterval) async {
+    static let defaultSleep: @Sendable (TimeInterval) async -> Void = { seconds in
         guard seconds > 0 else { return }
         let nanoseconds = UInt64(seconds * 1_000_000_000)
         try? await Task.sleep(nanoseconds: nanoseconds)
@@ -36,8 +36,8 @@ final class MockTranslationEngine: SpeechTranslationEngine {
     func connect() async throws {
         lock.lock()
         let previous = runTask
-        let task = Task { [weak self] in
-            await self?.runScript()
+        let task: Task<Void, Never> = Task { [weak self] in
+            _ = await self?.runScript()
         }
         runTask = task
         lock.unlock()
@@ -59,7 +59,7 @@ final class MockTranslationEngine: SpeechTranslationEngine {
     /// 测试辅助：等待当前脚本 Task 结束；未开始时立即返回。
     func waitForCompletion() async {
         let task = currentTask()
-        await task?.value
+        _ = await task?.value
     }
 
     // MARK: - Script

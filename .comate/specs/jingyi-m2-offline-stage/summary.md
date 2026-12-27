@@ -57,11 +57,14 @@
 
 测试方法总数 252 = M0 3 + M1 218 + M2 离线 31。M0/M1/rework 脚本已更新为：允许 AVFoundation 采集（仅限 `JingYi/Audio/`），继续禁止播放/TTS/输出节点/录音文件/Speech/网络符号。
 
-## 4. GitHub Actions 状态（阶段完成后单次查询）
+## 4. GitHub Actions 状态（实际构建日志反馈）
 
-- 最新 run `52114747331`（commit `2c77552`, macos-26, push）状态 **completed / failure**，排队约 15 分钟未获取 hosted runner（与前序同类 run 的 annotation `The job was not acquired by Runner of type hosted even after multiple attempts` 一致）；**没有编译/测试步骤执行，没有实际 `xcodebuild` 结果**。
-- 已按用户要求停止轮询、未再修改 workflow、未重复触发；M2 离线改动保留在本地工作区，未 push（避免取消/重建排队 run）。
-- M1 仍未正式通过。
+- `df37309` 的 `iOS Build & Test` 已进入构建（Xcode 16.4 / iPhoneSimulator18.5 SDK / Debug / x86_64），结果 **BUILD FAILED**，失败编译命令位于 `JingYi/Engines/MockTranslationEngine.swift`（同批分组还包括 `SubtitleStageModel.swift`、`AIAnswer.swift`、`SpeechTranslationEngine.swift`）。日志片段未包含具体 error 行，测试步骤未执行。
+- 代码定位并修复：
+  1. `connect()` 中 `Task { [weak self] in await self?.runScript() }` 单表达式闭包会被推断为返回 `Void?` → `Task<Void?, Never>`，与 `Task<Void, Never>?` 不匹配；改为显式 `let task: Task<Void, Never>` + `_ = await self?.runScript()`；
+  2. 默认 `sleep` 参数改为显式 `@Sendable` 静态闭包 `MockTranslationEngine.defaultSleep`，避免 `@Sendable` 函数转换问题。
+- 修复后 M2/rework/M1/M0 静态校验全部通过；已再次 commit + push 触发一次新运行；未修改 workflow、未轮询。**尚未获得修复后的编译结果；全部测试仍未运行。**
+- 说明：GitHub API 对 `df37309` 的 job 元数据一度显示未获取 runner，但用户提供的构建日志明确来自 Xcode 16.4 构建机，故以实际构建日志为准。
 
 ## 5. 未验证项
 

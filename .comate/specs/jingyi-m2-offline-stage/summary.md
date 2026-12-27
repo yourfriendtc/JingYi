@@ -39,7 +39,7 @@
 - `XunfeiWireError`（invalidFrame / invalidBase64 / invalidResultJSON / business(code:message:sid)，errorDescription 不泄露 message/sid）。
 - `XunfeiWireDecoder`：信封 → 归一化 `XunfeiRecognitionFragment` / `XunfeiTranslationFragment`；`header.code != 0` 抛业务错误；`header.status == 2` 或 `ls` 标记 `serverFinished`；识别 `text`/`ws` 提取；`sn` 优先 `"sn-N"`，否则按句序回退 `"sN"`（`sentenceKey` 真实映射与响应结构**待真实 fixture 验证**）。
 
-## 2. 测试（新增 31 个方法）
+## 2. 测试（本阶段新增 31 个方法；CI 修复轮新增 2 个，全仓 254）
 
 - `AudioCaptureTests`（9）：常量、小端编码、单块/跨 append/多块 sequence、剩余零填充、reset、配置为只输入、服务初始 idle、错误中文描述。
 - `MockTranslationEngineTests`（5）：问句 + 两条陈述/中文/partial→final、模拟重连、新会话不复用 final id、finish/disconnect 幂等 idle、push no-op。
@@ -50,12 +50,12 @@
 
 | 命令 | 结果 |
 |---|---|
-| `python .comate/specs/jingyi-m2-offline-stage/verify_static.py` | **34 passed, 0 failed**；发现 252 个测试方法、47 个 Swift 文件；退出码 0 |
+| `python .comate/specs/jingyi-m2-offline-stage/verify_static.py` | **34 passed, 0 failed**；发现 254 个测试方法、47 个 Swift 文件；退出码 0 |
 | `python .comate/specs/jingyi-m1-rework/verify_static.py` | **57 passed, 0 failed**（无声/import 审计已适配 M2 采集符号）；退出码 0 |
 | `python .comate/specs/jingyi-m1-pure-logic/verify_static.py` | **22 passed, 0 failed**；退出码 0 |
 | `python .comate/specs/jingyi-m0-skeleton/verify_static.py` | **50 passed, 0 failed**；退出码 0 |
 
-测试方法总数 252 = M0 3 + M1 218 + M2 离线 31。M0/M1/rework 脚本已更新为：允许 AVFoundation 采集（仅限 `JingYi/Audio/`），继续禁止播放/TTS/输出节点/录音文件/Speech/网络符号。
+测试方法总数 254 = M0 3 + M1 218 + M2 离线 31 + CI 修复轮新增 2。M0/M1/rework 脚本已更新为：允许 AVFoundation 采集（仅限 `JingYi/Audio/`），继续禁止播放/TTS/输出节点/录音文件/Speech/网络符号。
 
 ## 4. GitHub Actions 状态（实际构建日志反馈）
 
@@ -63,19 +63,26 @@
 - 代码定位并修复：
   1. `connect()` 中 `Task { [weak self] in await self?.runScript() }` 单表达式闭包会被推断为返回 `Void?` → `Task<Void?, Never>`，与 `Task<Void, Never>?` 不匹配；改为显式 `let task: Task<Void, Never>` + `_ = await self?.runScript()`；
   2. 默认 `sleep` 参数改为显式 `@Sendable` 静态闭包 `MockTranslationEngine.defaultSleep`，避免 `@Sendable` 函数转换问题。
-- 修复后 M2/rework/M1/M0 静态校验全部通过；已再次 commit + push 触发一次新运行；未修改 workflow、未轮询。**尚未获得修复后的编译结果；全部测试仍未运行。**
+- 修复后 M2/rework/M1/M0 静态校验全部通过；已再次 commit + push 触发一次新运行；未修改 workflow、未轮询。
+- **第二轮（用户粘贴的 Xcode 16.4 实跑日志，对应构建已通过）**：
+  - 编译 **BUILD SUCCEEDED**；XCTest 实际运行 252 个方法，**249 通过、3 失败**（M1 216/218、M2 离线 30/31、M0 3/3）。
+  - 失败 1：`SSEDecoderTests.testCRLFHandledAcrossChunks`（M1）。根因：`SSEDecoder.processSSEChunk` 按 `Character` 遍历，Swift 将 `\r\n` 视为单个扩展字素簇，`character == "\r"/"\n"` 永不成立，CRLF 流整行失效。修复：按 `chunk.unicodeScalars` 遍历，以标量值 `0x0D`/`0x0A` 判定 CR/LF 并用 `lineBuffer.unicodeScalars.append` 累积；跨 `consume` 调用保留 `sawCarriageReturn`。新增 `testCRLFSplitAcrossConsumeCalls`。
+  - 失败 2：`SSEDecoderTests.testSingleDeltaAndDone`（M1）。根因：测试用 Swift 多行字符串字面量在 `data: [DONE]` 后只有一个换行（没有终止空行），`done` 由 `finish()` 派发而不是 `consume()`，与断言 `events == [.delta, .done]`、`finish == []` 不符。修复：测试改为显式 `"\n\n"` 拼接，确保 `[DONE]` 后有空行。
+  - 失败 3：`XunfeiWireModelsTests.testServerFinishedAndFallbackSentenceKeysFeedAssembler`（M2）。根因：`XunfeiResultAssembler.ingestRecognition` 收到识别 `ls`（最后一句）时立即 `finish()` 关闭句 key，同一响应帧中稍后 ingest 的同句译文 final 被 `closedKeys` 当作迟到片段丢弃，final 丢失中文终稿（`"你好。"` 变 `"你好"`）。修复：`SentenceState` 增加 `recognitionClosed`；`ls` 只封闭该句识别流（后续同句识别忽略）并记录 `englishFinal`，不再立即 `finish()`；同句译文 final 到达时正常成句，迟迟不到则由对齐窗口 `tick()` 或显式 `finish()` 成句；draining 分支的 `ls` 同样只标记不立即 `finish()`。同步更新 2 个 M1 测试期望（`testIsLastEmitsSingleFinalWithoutExtraPartial`、`testLateRecognitionForClosedSentenceIsIgnored`）并新增 `testIsLastWithoutTranslationFinalFinalizesOnFinish`。
+  - 修复后 4 个静态脚本全部通过（34/57/22/50，254 个测试方法）；已 commit + push 一次触发新运行；未修改 workflow、未轮询。**修复后的重跑结果尚未获得。**
 - 说明：GitHub API 对 `df37309` 的 job 元数据一度显示未获取 runner，但用户提供的构建日志明确来自 Xcode 16.4 构建机，故以实际构建日志为准。
 
 ## 5. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Xcode 16/26 `xcodebuild build`、`xcodebuild test`（全部 252 测试） | **待验证**（CI runner 未分配；无实际编译结果）；本轮新增 Swift 代码未编译，AVFoundation API/条件编译/`@Observable`/SwiftUI 细节可能有编译错误 |
-| AudioCaptureService 真机/模拟器：权限、`.playAndRecord` 路由、inputFormat、AVAudioConverter 16k 重采样块边界、tap 拷贝安全、中断/路由/mediaServicesReset、后台挂起恢复 | **待验证**（仅静态检查与纯 PCM16Chunker 测试） |
+| Xcode 16/26 `xcodebuild build` | 已在 CI（Xcode 16.4）实测通过；本机 Mac 未验证 |
+| `xcodebuild test`（全部 254 测试） | **部分实测**：修复前实跑 252 个，249 通过、3 失败；3 个失败已修复并补 2 个测试，**修复后重跑结果待验证** |
+| AudioCaptureService 真机/模拟器：权限、`.playAndRecord` 路由、inputFormat、AVAudioConverter 16k 重采样块边界、tap 拷贝安全、中断/路由/mediaServicesReset、后台挂起恢复 | **待验证**（仅编译通过 + 纯 PCM16Chunker 单元测试通过；无真机/模拟器音频运行） |
 | 临时字幕舞台模拟器视觉/自动滚动/演示模式标识 | **待验证** |
 | 真实讯飞接口（endpoint/参数/响应 JSON/`sentenceKey` 映射/脱敏 fixture/tts 是否必传） | **待验证**（M2 未接真实接口；Wire 配置全为占位） |
 | DeepSeek、备课检索、设置向导、真机验收（docs/06 §3.1–3.6） | 未开始（M3–M6） |
 
 ## 6. 下一步
 
-按用户指示继续等待或推进下一离线阶段；不接真实讯飞、不做 DeepSeek/检索/真机验收；M1 正式通过以实际 CI/本机编译测试结果为准。
+等待修复后的 CI `xcodebuild test` 重跑结果；在此期间不开始 M3、不接真实讯飞、不做 DeepSeek/检索/真机验收；M1 正式通过以全部 254 测试实际通过为准。

@@ -348,12 +348,23 @@ final class XunfeiResultAssemblerTests: XCTestCase {
     func testLateRecognitionForClosedSentenceIsIgnored() {
         var assembler = XunfeiResultAssembler()
         _ = assembler.ingestRecognition(rec("s1", "Done."), now: start)
-        let finals = assembler.ingestRecognition(rec("s1", "", isFinal: true, isLast: true), now: start.addingTimeInterval(0.01))
-        XCTAssertEqual(finals.filter(\.isFinal).count, 1)
 
-        XCTAssertEqual(assembler.ingestRecognition(rec("s1", "Late", isFinal: false), now: start.addingTimeInterval(1.0)), [])
-        XCTAssertEqual(assembler.ingestRecognition(rec("s1", "Late final", isFinal: true), now: start.addingTimeInterval(1.0)), [])
+        // ls 关闭识别流：记录英文 final，但同句译文 final 仍可补齐，因此不立刻发 final。
+        let afterLast = assembler.ingestRecognition(rec("s1", "", isFinal: true, isLast: true), now: start.addingTimeInterval(0.01))
+        XCTAssertTrue(afterLast.allSatisfy { !$0.isFinal })
+        XCTAssertEqual(assembler.english, "Done.")
+
+        // ls 之后同句 key 的迟到识别一律忽略：不改文本、不触发任何事件。
+        XCTAssertEqual(assembler.ingestRecognition(rec("s1", "Late", isFinal: false), now: start.addingTimeInterval(0.05)), [])
+        XCTAssertEqual(assembler.ingestRecognition(rec("s1", "Late final", isFinal: true), now: start.addingTimeInterval(0.06)), [])
+        XCTAssertEqual(assembler.english, "Done.")
+
+        // 译文 final 一直不来：对齐窗口到期后按已有内容成句，随后关闭该句 key。
+        let finals = assembler.tick(now: start.addingTimeInterval(1.0))
+        XCTAssertEqual(finals.filter(\.isFinal).count, 1)
+        XCTAssertEqual(finals.first?.english, "Done.")
         XCTAssertNil(assembler.currentID)
+        XCTAssertEqual(assembler.ingestRecognition(rec("s1", "Late", isFinal: true), now: start.addingTimeInterval(1.1)), [])
         XCTAssertEqual(assembler.tick(now: start.addingTimeInterval(2.0)), [])
 
         // 新句 s2 正常开始
@@ -656,10 +667,35 @@ final class XunfeiResultAssemblerTests: XCTestCase {
         XCTAssertEqual(partial.count, 1)
         XCTAssertFalse(partial[0].isFinal)
 
-        let finalEvents = assembler.ingestRecognition(
+        // ls 不立刻抢发 final，也不额外发 partial：等待同句译文 final、对齐窗口或 finish()。
+        let afterLast = assembler.ingestRecognition(
             rec("s1", "Done.", pgs: "apd", isFinal: true, isLast: true),
             now: start.addingTimeInterval(0.01)
         )
+        XCTAssertTrue(afterLast.isEmpty)
+
+        // 同帧稍后到达的译文 final 补齐中文后只发一次 final。
+        let finalEvents = assembler.ingestTranslation(
+            trans("s1", "完成。", isFinal: true),
+            now: start.addingTimeInterval(0.02)
+        )
+        XCTAssertEqual(finalEvents.count, 1)
+        XCTAssertTrue(finalEvents[0].isFinal)
+        XCTAssertEqual(finalEvents[0].english, "Done.")
+        XCTAssertEqual(finalEvents[0].chinese, "完成。")
+        XCTAssertEqual(assembler.finish(), [])
+    }
+
+    func testIsLastWithoutTranslationFinalFinalizesOnFinish() {
+        var assembler = XunfeiResultAssembler()
+        _ = assembler.ingestRecognition(rec("s1", "Done.", pgs: "apd"), now: start)
+        let afterLast = assembler.ingestRecognition(
+            rec("s1", "Done.", pgs: "apd", isFinal: true, isLast: true),
+            now: start.addingTimeInterval(0.01)
+        )
+        XCTAssertTrue(afterLast.isEmpty)
+
+        let finalEvents = assembler.finish()
         XCTAssertEqual(finalEvents.count, 1)
         XCTAssertTrue(finalEvents[0].isFinal)
         XCTAssertEqual(finalEvents[0].english, "Done.")

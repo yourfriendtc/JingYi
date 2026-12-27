@@ -34,14 +34,10 @@ final class SSEDecoderTests: XCTestCase {
     // MARK: - Basic SSE
 
     func testSingleDeltaAndDone() {
-        let raw = """
-        data: {"choices":[{"delta":{"role":"assistant"}}]}
-
-        data: {"choices":[{"delta":{"content":"Hello"}}]}
-
-        data: [DONE]
-
-        """
+        // 显式拼接 "\n\n"：确保 [DONE] 后有空行终止，done 在 consume 阶段派发，而不是留到 finish()。
+        let raw = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
+            + "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n"
+            + "data: [DONE]\n\n"
         let result = run(raw, chunkSize: 1000)
         XCTAssertEqual(result.events, [.delta("Hello"), .done])
         XCTAssertEqual(result.decoderFinish, [])
@@ -64,6 +60,18 @@ final class SSEDecoderTests: XCTestCase {
         let result = run(crlfRaw, chunkSize: 1)
         XCTAssertEqual(result.events, [.delta("A"), .done])
         XCTAssertEqual(result.decoderFinish, [])
+    }
+
+    func testCRLFSplitAcrossConsumeCalls() {
+        // 真实网络分片可能把 "\r" 与 "\n" 拆到两次 consume 调用里：跨调用仍按一个 CRLF 处理。
+        var decoder = SSEDecoder()
+        var events: [SSEEvent] = []
+        events += decoder.consume("data: {\"choices\":[{\"delta\":{\"content\":\"A\"}}]}\r")
+        events += decoder.consume("\n\r")
+        events += decoder.consume("\ndata: [DONE]\r")
+        events += decoder.consume("\n\r\n")
+        XCTAssertEqual(events, [.delta("A"), .done])
+        XCTAssertEqual(decoder.finish(), [])
     }
 
     func testLoneCarriageReturnLineEndings() {

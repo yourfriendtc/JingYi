@@ -67,6 +67,8 @@ enum RecognitionMergeOutcome: Equatable, Sendable {
 ///   旧句的迟到译文按旧 key 归并回旧句，绝不进入当前新句；旧句 final 仍会在自身完成或窗口到期时发出。
 /// - 非法 `rpl`（缺 rg、长度非 2、start < 0、end < start、end 越界）整帧忽略，不改变状态、不设置 final。
 /// - 翻译 `dst` 视为当前句译文快照，绝不把两次 `dst` 直接拼接。
+/// - `ls`（最后一句标记）只关闭该句识别流（`recognitionClosed`），不再立刻强发 final：同一帧稍后到达的
+///   同句译文 final 仍可补齐中文；迟迟不到时由对齐窗口（`tick`）或显式 `finish()` 成句。
 struct XunfeiResultAssembler {
     static let defaultAlignmentWindow: TimeInterval = 0.25
 
@@ -80,6 +82,7 @@ struct XunfeiResultAssembler {
         var englishFinal: Bool = false
         var chineseFinal: Bool = false
         var englishFinalAt: Date? = nil
+        var recognitionClosed: Bool = false
         var lastEmitted: CaptionSnapshot? = nil
     }
 
@@ -115,11 +118,19 @@ struct XunfeiResultAssembler {
             return []
         }
 
+        // 已收到 ls 的当前句：识别流封闭，后续任何识别片段（迟到/重复）都忽略，但译文仍可补齐。
+        if current?.key == key, current?.recognitionClosed == true {
+            return []
+        }
+
         let incoming = Self.normalizeWhitespace(fragment.text)
         let requestsReplacement = fragment.pgs?.lowercased() == "rpl"
 
         // 旧句（draining）的迟到识别：按 key 归并回旧句，绝不进入当前新句。
         if let index = drainingIndex(for: key) {
+            if draining[index].recognitionClosed {
+                return []
+            }
             if requestsReplacement {
                 guard Self.isValidReplacement(rg: fragment.rg, currentCharacterCount: draining[index].english.count) else {
                     return []
@@ -144,14 +155,14 @@ struct XunfeiResultAssembler {
                 }
             }
             let hasText = !sentence.english.isEmpty || !sentence.chinese.isEmpty
-            if fragment.isFinal, hasText, !sentence.englishFinal {
+            if (fragment.isFinal || fragment.isLast), hasText, !sentence.englishFinal {
                 sentence.englishFinal = true
                 sentence.englishFinalAt = now
             }
-            draining[index] = sentence
             if fragment.isLast {
-                return finish()
+                sentence.recognitionClosed = true
             }
+            draining[index] = sentence
             if sentence.englishFinal && sentence.chineseFinal {
                 return finalizeDraining(at: index)
             }
@@ -218,18 +229,23 @@ struct XunfeiResultAssembler {
         }
 
         let hasText = !sentence.english.isEmpty || !sentence.chinese.isEmpty
-        if fragment.isFinal, hasText {
+        if fragment.isFinal || fragment.isLast, hasText {
             if !sentence.englishFinal {
                 sentence.englishFinal = true
                 sentence.englishFinalAt = now
             }
         }
-        current = sentence
-
         if fragment.isLast {
-            events.append(contentsOf: finish())
+            // ls 只表示识别流到达最后一句：若同句译文已 final 则立刻按句序成句；
+            // 否则保留句子等待同帧/后续帧的译文 final（或对齐窗口 / finish()），不提前关闭句 key。
+            sentence.recognitionClosed = true
+            current = sentence
+            if sentence.englishFinal && sentence.chineseFinal {
+                events.append(contentsOf: emitOrFinalize(now: now))
+            }
             return events
         }
+        current = sentence
         events.append(contentsOf: emitOrFinalize(now: now))
         return events
     }

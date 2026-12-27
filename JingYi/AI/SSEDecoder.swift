@@ -108,16 +108,18 @@ struct SSEDecoder {
     // MARK: - SSE line handling
 
     private mutating func processSSEChunk(_ chunk: String, events: inout [SSEEvent]) {
-        for character in chunk {
+        // 必须按 Unicode 标量遍历：Swift 会把 "\r\n" 视为单个 Character（扩展字素簇），
+        // 按 Character 比较永远匹配不到单独的 CR/LF，CRLF 流会整体失效。
+        for scalar in chunk.unicodeScalars {
             if failed || doneEmitted { break }
 
-            if character == "\r" {
+            if scalar.value == 0x0D {
                 handleLineEnd(events: &events)
                 sawCarriageReturn = true
                 continue
             }
 
-            if character == "\n" {
+            if scalar.value == 0x0A {
                 if sawCarriageReturn {
                     sawCarriageReturn = false
                     continue
@@ -127,7 +129,7 @@ struct SSEDecoder {
             }
 
             sawCarriageReturn = false
-            lineBuffer.append(character)
+            lineBuffer.unicodeScalars.append(scalar)
             lineLength += 1
             if lineLength > Self.maxLineLength {
                 failed = true

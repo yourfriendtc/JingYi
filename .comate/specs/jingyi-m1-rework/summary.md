@@ -1,8 +1,9 @@
 # 静译 iPad · M1 返工总结（jingyi-m1-rework）
 
 日期：2026-12-27
+状态更新（2026-12-27）：**M1 已完成真实编译与全量单测** —— Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，提交 `0f8c40e`，254 个测试全部通过（254/254），日志 `TEST SUCCEEDED`；真机音频与真实讯飞接口仍待验证。
 范围：仅 M1 返工（按用户评审意见），**未进入 M2**。
-结论：全部返工项已改完并补充测试；Windows 上静态校验通过；**Xcode 编译与 XCTest 仍未运行，全部标「待验证」**。M1 暂不验收，等待返工确认后再讨论 M2。
+历史结论（当时）：全部返工项已改完并补充测试；Windows 上静态校验通过；Xcode 编译与 XCTest 尚未运行。M1 暂不验收，等待返工确认后再讨论 M2。
 规格基线：`JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/`（v1.1 不再采用）。
 
 ## 1. 返工项与实现结果

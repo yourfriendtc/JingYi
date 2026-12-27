@@ -4,28 +4,31 @@
 
 完整产品/架构/接入/知识库/提示词/验收规格位于 [`JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/`](JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/README.md)（v1.2 为当前唯一有效版本；v1.1 已废弃，不再采用）。
 
-## 当前状态（M1 返工遗留已修 + M2 离线阶段完成；CI 构建已通过，3 个失败测试已修复待重跑）
+## 当前状态（M0 / M1 与 M2 离线阶段已完成真实编译与全量单测；M2 真机音频与真实讯飞接口待验证）
 
 - **M0 已完成**：规格文档阅读（v1.2）与摘要、风险清单、M0→M6 计划；Xcode 工程骨架（`JingYi` App target + `JingYiTests` 测试 target）；占位源码；资源与隐私清单；静态校验脚本。
-- **M1 代码/测试已完成，但尚未正式通过**：Domain 模型；`QuestionDetector`；`ParagraphAggregator`（可注入调度器）；`AnswerTagParser`（含来源校验/降级）；`SSEDecoder`；`LLMURLNormalizer`；`XunfeiAuth`；`XunfeiResultAssembler`（合成 fixture）；`KnowledgePackV1`/`KnowledgeChunker`/`KnowledgeImporter`/`KnowledgeID`；`AnswerPromptBuilder`。
+- **M1 已完成真实编译与全量单测**：Domain 模型；`QuestionDetector`；`ParagraphAggregator`（可注入调度器）；`AnswerTagParser`（含来源校验/降级）；`SSEDecoder`；`LLMURLNormalizer`；`XunfeiAuth`；`XunfeiResultAssembler`（合成 fixture）；`KnowledgePackV1`/`KnowledgeChunker`/`KnowledgeImporter`/`KnowledgeID`；`AnswerPromptBuilder`。
 - **M1 返工与 3 个遗留修复已完成（commit `2118b5a`）**：
   1. `XunfeiResultAssembler`：按 `sentenceKey` 句子状态机；禁止按文本相同忽略 final；旧句 draining 等待迟到译文/窗口，所有发 final 路径先按句序 flush 更老 draining；非法 `rpl` 整帧忽略且不设置 final；
   2. 统一上下文：总 context 最多 4 条（含 pending，按用户指令覆盖文档旧表述）；
   3. 知识库无歧义全局 ID：`KnowledgeID` 命名空间 + 组件百分号转义——JSON chunk `json/<pack>/<item>`（`#chunk-N` 拆分后缀安全），Markdown/TXT `text/<format>/<title>/<hash>` 包含格式与标题转义；`XunfeiAuth` query 严格编码（`+` → `%2B`）；
   4. 其余 P1：JSON note 走 `KnowledgeChunker`、字段类型校验、10MB 文字入口、overlap 预算、context 协议标签清洗、截断候选仅在保留实质正文时追加、空壳候选过滤。
-- **M2 离线阶段已完成（无密钥、不接真实讯飞/DeepSeek/检索/真机；静态校验通过，Xcode/CI 未验证）**：
+- **M2 离线阶段已完成真实编译与全量单测**（无密钥、不接真实讯飞/DeepSeek/检索/真机；**真机音频采集与真实讯飞接口保持「待验证」**）：
   - `AudioCaptureService`（`AVAudioApplication` 权限包装、`.playAndRecord` 只输入、input tap 拷贝、串行队列 `AVAudioConverter` → 16 kHz PCM16 mono、40ms/640 采样/1280 字节 `AudioChunk`、`PCM16Chunker`、中断/路由/mediaServicesWereReset、`suspendForBackground()`/`resumeIfSuspended()`）；
   - `SpeechTranslationEngine` 协议 + `MockTranslationEngine`（`#if DEBUG`；问句 partial→final + 两条陈述 + 中文 + 模拟重连 + 新会话新 id）；
   - 临时字幕舞台 `SubtitleStageView` / `SubtitleStageModel`（暖纸白/墨绿、最近 3 条、无控件、明显「演示模式」；DEBUG 显示、Release 保留占位）；
   - `XunfeiWireModels` 骨架（请求配置集中且全部标「待验证」、请求帧 0/1/2 状态、响应信封/文本结果解码、`tts_results` 完全忽略、业务/格式错误、归一化 fragment + `sentenceKey` 回退假设，全部合成 fixture 测试）。
-- **GitHub Actions 实际结果（用户粘贴的 Xcode 16.4 / iOS Simulator 18.5 SDK / Debug / x86_64 日志）**：
-  - `df37309` 曾 **BUILD FAILED** 于 `MockTranslationEngine.swift`；修复（`Task<Void, Never>` 显式类型 + `@Sendable` 默认 `sleep` 闭包）后提交 `5335a07`，构建 **已通过**；
-  - XCTest 实际运行 252 个测试方法：**249 通过、3 失败**：
-    1. `SSEDecoderTests.testCRLFHandledAcrossChunks`（M1）：`SSEDecoder` 按 `Character` 遍历时 Swift 把 `\r\n` 当作单个扩展字素簇，永远匹配不到单独 CR/LF，CRLF 流整体失效；已改为按 `unicodeScalars` 遍历，并补 `testCRLFSplitAcrossConsumeCalls`；
-    2. `SSEDecoderTests.testSingleDeltaAndDone`（M1）：测试的多行字符串字面量在 `[DONE]` 后只有单个换行（没有终止空行），`done` 由 `finish()` 而非 `consume()` 派发，与断言不符；已改为显式 `\n\n` 拼接；
-    3. `XunfeiWireModelsTests.testServerFinishedAndFallbackSentenceKeysFeedAssembler`（M2）：`XunfeiResultAssembler` 收到识别 `ls`（最后一句）时立刻 `finish()` 关闭句 key，导致同一响应帧稍后到达的同句译文 final 被按已关闭句丢弃、final 丢失中文终稿；已改为 `ls` 仅关闭该句识别流（`recognitionClosed`）并等待同句译文 final / 对齐窗口 / 显式 `finish()`；同步更新 2 个 M1 测试期望并新增 `testIsLastWithoutTranslationFinalFinalizesOnFinish`。
-  - 修复后 4 个静态校验全部通过（254 个测试方法）；已提交并推送一次触发新运行，未修改 workflow、未轮询。**修复后的重跑结果尚未获得，暂不能宣称全部测试通过。**
-- **验证状态**：`xcodebuild build` 已在 CI 实测通过；修复后的 XCTest 重跑结果待验证。**重跑通过前 M1 仍不正式通过，M2 离线仍标记为未完全验证。**
+- **真实构建与全量单测结果（2026-12-27，用户提供的 Codemagic 日志）**：
+  - 环境：**Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器**；提交 **`0f8c40e`**；
+  - 结果：**254 个测试全部通过（254/254），日志 `TEST SUCCEEDED`**；因此 **M0、M1 与 M2 离线阶段均已完成真实编译与全量单测**。
+  - 此前排障记录：`df37309` 曾 `BUILD FAILED` 于 `MockTranslationEngine.swift` → `5335a07` 修复后构建通过、XCTest 实跑 252 个中 3 个失败（`SSEDecoder` CRLF 字素簇、`testSingleDeltaAndDone` 缺终止空行、`XunfeiResultAssembler` 收到 `ls` 立刻关闭句 key 丢弃同帧译文 final）→ `0f8c40e` 修复并补充 2 个测试（254）。
+- **字幕文字大小（显示设置）已实现（待 Codemagic 新构建确认）**：
+  - 共享样式 `DisplayStyle`：英文原文 30pt / 中文翻译 32pt / 中文回答 26pt / English answer 25pt；标签/状态基准 15pt 且 `max(15, 15 × scale)` 永不低于 15pt；暖纸白/墨绿与旧字幕透明度集中管理；M3 `AIAnswerColumn` 复用同一 scale；
+  - 持久化 `DisplaySettingsStore`：`UserDefaults` key `display.fontScale`（默认 1.0，范围 0.80–1.60，步进 0.05）；旧配置缺字段/非数字默认 1.0，读取 clamp，写入先 clamp 再持久化；`@Observable` 修改立即影响舞台；
+  - 设置页 `DisplaySettingsView`「显示设置」：百分比显示、Slider、快捷键位 紧凑 0.85 / 标准 1.0 / 大 1.25 / 特大 1.5、恢复标准字号、四类文字实时预览；**运行态舞台不出现任何字号控件**；DEBUG 可用启动参数 `-showDisplaySettings` 进入（M5 再接入设置首页/隐藏手势）；
+  - `SubtitleStageView` 接入共享 scale：放大后自动换行不截断、字号变化时继续自动滚到底部；
+  - 新增 14 个测试（全仓 268）；5 个静态校验脚本全部通过（27/34/57/22/50）。**Codemagic 新构建结果待验证**；M3 未开始，真机音频与真实讯飞接口仍为「待验证」。
+- **仍待验证（保持）**：真机/模拟器实际音频采集（麦克风权限、`AVAudioConverter` 重采样、中断/路由/后台挂起恢复）；真实讯飞同声传译接口（endpoint/参数/响应字段/`sentenceKey` 映射/脱敏 fixture）；临时字幕舞台与设置页的模拟器人工视觉验收；GitHub Actions 为外部 runner 容量问题，最终验收以 Codemagic 实际结果为准。
 - **未开始**：M2 真实讯飞 adapter/连接与真实验证；M3–M6（DeepSeek、检索、设置向导、真机验收等）。
 
 ### 验证状态矩阵
@@ -34,16 +37,17 @@
 |---|---|---|
 | 读完全部文档 / 摘要 / 风险 / 计划 | 已验证（文档审阅） | 见 `.comate/specs/jingyi-m0-skeleton/doc.md` |
 | 工程文件 / plist / XML / JSON / PNG / pbxproj 引用静态一致性 | 已验证（Windows 上运行 M0 `verify_static.py`，50 项全部通过） | 见 `.comate/specs/jingyi-m0-skeleton/summary.md` |
-| M1 纯逻辑静态校验（文件/结构扫描/fixture 哈希/prompt 逐字一致/无第三方依赖/无声审计/测试方法存在性） | 已验证（Windows 上运行 M1 `verify_static.py`，22 项全部通过；返工脚本 57 项全部通过；全仓 254 个测试方法） | 见 `.comate/specs/jingyi-m1-pure-logic/`、`.comate/specs/jingyi-m1-rework/` |
-| M1 返工遗留修复（KnowledgeID 无歧义 ID / 截断候选实质正文 / 句序 flush） | 已验证（静态校验通过；CI 实际构建通过，M1 测试中发现 2 个 `SSEDecoderTests` 失败已修复待重跑） | 修复后 XCTest 重跑结果仍待验证 |
-| M2 离线静态校验（AudioChunk/PCM16Chunker/AudioCaptureService 采集-only/Mock `#if DEBUG`/临时舞台无控件+演示模式/Wire 骨架配置集中+tts 忽略） | 已验证（Windows 上运行 M2 `verify_static.py`，34 项全部通过；全仓 254 个测试方法） | 见 `.comate/specs/jingyi-m2-offline-stage/`；**非编译/运行结果** |
+| M1 纯逻辑静态校验（文件/结构扫描/fixture 哈希/prompt 逐字一致/无第三方依赖/无声审计/测试方法存在性） | 已验证（Windows 上运行 M1 `verify_static.py`，22 项全部通过；返工脚本 57 项全部通过；全仓 268 个测试方法） | 见 `.comate/specs/jingyi-m1-pure-logic/`、`.comate/specs/jingyi-m1-rework/` |
+| M1 返工遗留修复（KnowledgeID 无歧义 ID / 截断候选实质正文 / 句序 flush） | 已完成真实编译与全量单测（含 SSEDecoder CRLF / assembler `ls` 语义修复，commit `0f8c40e`） | Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，254/254 `TEST SUCCEEDED` |
+| M2 离线静态校验（AudioChunk/PCM16Chunker/AudioCaptureService 采集-only/Mock `#if DEBUG`/临时舞台无控件+演示模式/Wire 骨架配置集中+tts 忽略） | 已验证（Windows 上运行 M2 `verify_static.py`，34 项全部通过；全仓 268 个测试方法） | 见 `.comate/specs/jingyi-m2-offline-stage/`；**M2 离线真实编译与全量单测已通过**（见下行） |
+| 字幕文字大小 / 显示设置静态校验（`DisplayStyle` 共享样式、`display.fontScale` 持久化、设置页控件与实时预览、舞台无字号控件/自动换行/滚底、DEBUG 入口） | 已验证（Windows 上运行 `jingyi-display-font-scale/verify_static.py`，27 项全部通过；全仓 268 个测试方法） | 见 `.comate/specs/jingyi-display-font-scale/`；**非编译/运行结果** |
 | M0/M1/M2 源码审计（允许 AVFoundation 仅用于采集；禁止播放/TTS/输出节点/录音文件、Speech、网络、密钥） | 已验证（静态字符串检查） | 每轮继续执行 |
-| GitHub Actions `iOS Build & Test` 实际编译/测试 | **构建已通过；XCTest 实跑 252 个：249 通过、3 失败（已修复待重跑验证）** | 见上方「GitHub Actions 实际结果」；失败：`SSEDecoderTests` 2 个 + `XunfeiWireModelsTests` 1 个 |
-| Xcode 16+ 打开工程 / `xcodebuild build` | 已在 CI（Xcode 16.4）实际通过 | 本机 Mac 打开工程仍未验证 |
-| `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 = 252；修复后新增 2 个 = 254） | **实跑 249/252 通过；3 个失败已修复，待重跑验证** | 未全部通过前不视为通过 |
+| 真实构建与全量单测（Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器） | **0f8c40e 通过：254/254，日志 `TEST SUCCEEDED`**；显示设置改动（268 测试）**新构建结果待验证** | M0、M1、M2 离线阶段已完成真实编译与全量单测；显示设置改动已推送，等待 Codemagic 实际日志 |
+| Xcode 16+ 打开工程 / `xcodebuild build` | 已在 Codemagic（Xcode 16.4）实际通过（0f8c40e）；显示设置改动待新构建确认 | 本机 Mac 打开工程仍未直接验证 |
+| `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 + 修复轮 2 + 显示设置 14 = 268） | **0f8c40e 时 254/254 已通过；新增显示设置 14 个测试待 Codemagic 新构建验证** | 2026-12-27 Codemagic 实际运行 |
 | 讯飞同声传译 英文→中文真实接口 / 真实脱敏 fixture | **待验证（需 Mac + 凭证 + 控制台文档）** | M1 仅签名/URL/assembler 合成测试；M2 仅 `XunfeiWireModels` 骨架与合成 fixture，未接真实接口 |
-| 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机 + Mac 编译）** | 仅静态校验；`AudioCaptureService`/`MicrophonePermission` 未经编译或真机运行 |
-| 临时字幕舞台（Mock 演示布局/自动滚动/演示模式标识） | **待验证（需 Mac 模拟器）** | 仅静态校验；未在模拟器视觉验收 |
+| 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机运行）** | 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过；未在真机/模拟器实际运行音频采集 |
+| 临时字幕舞台（Mock 演示布局/自动滚动/演示模式标识） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`SubtitleStageModel` 单元测试已通过；未在模拟器做人工视觉验收 |
 | DeepSeek 流式 Chat Completions | **待验证（需 Mac + API Key）** | M3 接入 |
 | 真机验收（docs/06 §3.1–3.6） | **待验证（需 iPad 真机 + 真实密钥）** | M6 逐项记录 |
 
@@ -55,13 +59,13 @@
 - Swift 5 语言模式（`SWIFT_VERSION = 5.0`）
 - 真机安装需要自己的 Apple Developer Team（在 Xcode 的 Signing & Capabilities 选择）；模拟器无需签名
 
-## 项目文件树（M0 + M1 + M2 离线）
+## 项目文件树（M0 + M1 + M2 离线 + 显示设置）
 
 ```text
 面试软件/
 ├─ JingYi.xcodeproj/                          # objectVersion 77；App + Tests；同步文件夹分组
 ├─ JingYi/
-│  ├─ App/                                    # JingYiApp.swift；RootView.swift（DEBUG 演示舞台 / Release 占位）
+│  ├─ App/                                    # JingYiApp.swift；RootView.swift（DEBUG 演示舞台 / -showDisplaySettings 设置页 / Release 占位）
 │  ├─ Audio/
 │  │  ├─ AudioChunk.swift                     # AudioChunk + PCM16Chunker（40ms/1280 字节）
 │  │  ├─ MicrophonePermission.swift           # AVAudioApplication 权限包装
@@ -94,9 +98,15 @@
 │  │  ├─ KnowledgePackV1.swift                # JSON schema 校验 + note 分块 + 中文错误
 │  │  ├─ KnowledgeChunker.swift               # Markdown/TXT 分节分块 + overlap 预算
 │  │  └─ KnowledgeImporter.swift              # importJSON / importMarkdown / importFile
-│  ├─ UI/Runtime/
-│  │  ├─ SubtitleStageModel.swift             # @MainActor @Observable 字幕舞台模型
-│  │  └─ SubtitleStageView.swift              # 临时字幕舞台（无控件 + 演示模式）
+│  ├─ UI/
+│  │  ├─ Display/
+│  │  │  ├─ DisplayStyle.swift                # 共享字号角色/基准 30·32·26·25/标签≥15/配色/快捷档位
+│  │  │  └─ DisplaySettingsStore.swift        # display.fontScale 持久化（UserDefaults）+ @Observable
+│  │  ├─ Settings/
+│  │  │  └─ DisplaySettingsView.swift         # 设置页「显示设置」：Slider/档位/百分比/恢复标准/四类预览
+│  │  └─ Runtime/
+│  │     ├─ SubtitleStageModel.swift          # @MainActor @Observable 字幕舞台模型
+│  │     └─ SubtitleStageView.swift           # 临时字幕舞台（接入共享 scale、无字号控件、自动换行/滚底）
 │  └─ Resources/                              # Assets.xcassets、PrivacyInfo.xcprivacy
 ├─ JingYiTests/
 │  ├─ JingYiSkeletonTests.swift               # 3 条 M0 冒烟测试
@@ -114,6 +124,7 @@
 │  ├─ MockTranslationEngineTests.swift
 │  ├─ SubtitleStageModelTests.swift
 │  ├─ XunfeiWireModelsTests.swift
+│  ├─ DisplaySettingsTests.swift              # 字号 clamp/持久化 round-trip/旧配置默认/基准×scale（14）
 │  ├─ Helpers/ManualSessionScheduler.swift    # 可控时钟（测试不真实 sleep）
 │  ├─ Helpers/TestFixtures.swift              # bundle → #filePath 回退
 │  └─ Fixtures/
@@ -126,7 +137,8 @@
 │  ├─ jingyi-m1-pure-logic/                   # M1 doc / tasks / summary / verify / 签名向量脚本
 │  ├─ jingyi-m1-rework/                       # M1 返工 doc / tasks / summary / verify / 编码向量脚本
 │  ├─ jingyi-m1-rework-2/                     # M1 遗留修复 + CI 记录
-│  └─ jingyi-m2-offline-stage/                # M2 离线 doc / tasks / summary / verify
+│  ├─ jingyi-m2-offline-stage/                # M2 离线 doc / tasks / summary / verify
+│  └─ jingyi-display-font-scale/              # 显示设置/字号 doc / tasks / summary / verify
 ├─ .github/workflows/ios-test.yml             # iOS Build & Test（按用户要求未修改/未重复触发）
 ├─ JingYi-iPad-Framework-v1.2/                # 当前唯一有效规格（未修改）
 ├─ JingYi-iPad-Framework-v1.1/                # 旧版规格，已废弃，不再采用
@@ -176,12 +188,12 @@ xcodebuild -project JingYi.xcodeproj -scheme JingYi \
 # -destination 'platform=iOS Simulator,name=<iPad 模拟器名称>,OS=<版本>'
 ```
 
-预期结果（**CI 已实测构建通过；修复后的测试重跑尚未验证**）：
+预期结果（**已于 2026-12-27 在 Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器实测**）：
 
 - 第 1 步列出 targets：`JingYi`、`JingYiTests` 和 scheme `JingYi`；
-- 第 2 步 `BUILD SUCCEEDED`（CI Xcode 16.4 日志已实测构建通过）；
-- 第 3 步 `TEST SUCCEEDED`：全部 254 个测试（M0 3 + M1 218 + M2 离线 31 + 本轮修复新增 2）全部通过（CI 实跑 252 个时 249 通过、3 失败，已修复待重跑）；
-- 在 Xcode 中运行 App（iPad 模拟器，Debug）：显示临时字幕舞台（暖纸白/墨绿，Mock 自动播放问句 + 两条陈述，左上角「演示模式」）；Release 构建仍显示占位「静译」画面（Mock 仅在 DEBUG 编译）。临时舞台的视觉效果、音频采集与真实引擎均未验证。
+- 第 2 步 `BUILD SUCCEEDED`（Codemagic Xcode 16.4 实测通过）；
+- 第 3 步 `TEST SUCCEEDED`：commit `0f8c40e` 实测全部 254 个测试通过（M0 3 + M1 218 + M2 离线 31 + 修复轮 2）；当前显示设置功能新增 14 个测试后全仓 268 个，Codemagic 新构建结果待验证；
+- 在 Xcode 中运行 App（iPad 模拟器，Debug）：默认显示临时字幕舞台（暖纸白/墨绿，Mock 自动播放问句 + 两条陈述，左上角「演示模式」）；在 Scheme → Run → Arguments 添加 `-showDisplaySettings`（或 `xcrun simctl launch booted com.jingyi.ipad -showDisplaySettings`）可直接打开设置页「显示设置」，调整 0.80–1.60 字号并查看四类文字实时预览；Release 构建仍显示占位「静译」画面（Mock 仅在 DEBUG 编译）。临时舞台/设置页的视觉效果、音频采集与真实引擎均未做人工验收。
 
 也可以直接 `open JingYi.xcodeproj`，选择任一 iPad 模拟器后 Cmd+R / Cmd+U。
 
@@ -192,9 +204,10 @@ python .comate/specs/jingyi-m0-skeleton/verify_static.py       # M0 工程骨架
 python .comate/specs/jingyi-m1-pure-logic/verify_static.py     # M1 纯逻辑：22 项（无声审计已适配 M2 采集符号）
 python .comate/specs/jingyi-m1-rework/verify_static.py         # M1 返工与遗留修复：57 项（含 sentenceKey/KnowledgeID/编码向量/截断预算等）
 python .comate/specs/jingyi-m2-offline-stage/verify_static.py  # M2 离线阶段：34 项（采集-only/Mock DEBUG/无控件舞台/Wire 骨架）
+python .comate/specs/jingyi-display-font-scale/verify_static.py # 显示设置/字号：27 项（共享样式/持久化/设置页/舞台无控件/字号下限）
 ```
 
-M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注释/字符串/括号结构扫描、仅允许系统框架 import、无声审计（仅允许 AVFoundation 采集符号，禁止播放/TTS/输出节点/录音文件/Speech/网络符号）、无密钥样式字面量、`AnswerPromptBuilder.systemPrompt` 与 docs/05 §2 **逐字比对**、user 模板/指令比对、关键测试方法存在性。M2 校验额外包含：PCM16Chunker/16k 常量、`.playAndRecord` 且无默认扬声器选项、`installTap`+`AVAudioConverter`、中断/路由/挂起恢复、`MockTranslationEngine` 严格 `#if DEBUG`、舞台无交互控件与「演示模式」、`RootView` 仅 DEBUG 显示 Mock 舞台、Wire 配置集中且标「待验证」、`tts_results` 不在响应 CodingKeys 中、无网络客户端。**静态校验不等同于 Xcode 编译或 XCTest 运行。**
+M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注释/字符串/括号结构扫描、仅允许系统框架 import、无声审计（仅允许 AVFoundation 采集符号，禁止播放/TTS/输出节点/录音文件/Speech/网络符号）、无密钥样式字面量、`AnswerPromptBuilder.systemPrompt` 与 docs/05 §2 **逐字比对**、user 模板/指令比对、关键测试方法存在性。M2 校验额外包含：PCM16Chunker/16k 常量、`.playAndRecord` 且无默认扬声器选项、`installTap`+`AVAudioConverter`、中断/路由/挂起恢复、`MockTranslationEngine` 严格 `#if DEBUG`、舞台无交互控件与「演示模式」、`RootView` 仅 DEBUG 显示 Mock 舞台、Wire 配置集中且标「待验证」、`tts_results` 不在响应 CodingKeys 中、无网络客户端。显示设置校验额外包含：`0.80–1.60`/步进 `0.05`/默认 `1.0`/标签 `≥15pt`、四档快捷档位、`display.fontScale` 读取缺省/非有限/越界 clamp、设置页 Slider/百分比/恢复标准/四类预览、舞台无任何字号控件且无硬编码 `size: 30/32`、字号变化自动滚底、DEBUG `-showDisplaySettings` 入口。**静态校验不等同于 Xcode 编译或 XCTest 运行。**
 
 ### 安装到 iPad 真机（M5 完成设置向导后才有实际功能）
 
@@ -219,10 +232,11 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 
 1. **讯飞同声传译 V1**：英文→中文的 `ist.language` / `accent` / `domain`、`streamtrans.from` / `to`、`tts` 是否必传、`serviceId` / endpoint、响应 JSON 细节（`pgs`/`rg`、`src`/`dst`/`is_final`、`ls`、`sub_end`）、最大连接时长。**以用户控制台当天真实文档与真实响应为准**；无密钥时只算 Mock/fixture 验证，不能声称已接通。
 2. **讯飞 final 对齐与 `sentenceKey`**：识别 final 与翻译 final 到达时间差；M1 的 `XunfeiResultAssembler` 仅用**合成 fixture**（`JingYiTests/Fixtures/XunfeiSyntheticFixtures.swift`，明确标注 SYNTHETIC，句 key 为 s1/s2）验证按句身份合并、apd/rpl/rg、快照/增量、对齐窗口、迟到旧译文丢弃与非法 rpl 忽略；M2 wire decoder 如何从真实响应生成 `sentenceKey`、真实脱敏 fixture 均待拿到凭证后补充/复核。
-3. **编译/测试实测状态**：CI（Xcode 16.4 / iOS Simulator 18.5 / x86_64）已实际编译通过并运行 252 个 XCTest：249 通过、3 失败。失败根因均已定位并修复（`SSEDecoder` 按 `Character` 遍历把 `\r\n` 当单一字素簇导致 CRLF 失效；`testSingleDeltaAndDone` 多行字符串缺终止空行；`XunfeiResultAssembler` 收到 `ls` 立刻 `finish()` 丢弃同帧稍后的同句译文 final）。修复后全仓 254 个测试方法，静态校验通过，**修复后的重跑结果仍待 CI 验证**；本机 Mac 运行与 `XunfeiAuth` Swift 运行时输出仍待直接验证。
+3. **真实编译与全量单测已完成**：Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，commit `0f8c40e`，254 个测试全部通过，日志 `TEST SUCCEEDED`。此前失败根因均已修复（`SSEDecoder` 按 `Character` 遍历把 `\r\n` 当单一字素簇导致 CRLF 失效；`testSingleDeltaAndDone` 多行字符串缺终止空行；`XunfeiResultAssembler` 收到 `ls` 立刻 `finish()` 丢弃同帧稍后的同句译文 final）。本机 Mac 直接打开工程/运行未单独验证。
 4. **若控制台无「同声传译」仅有实时转写 + 翻译**：属接入变更，需停下与需求方确认，不私自改成 DeepSeek 翻译 partial。
 5. **统一 context 规则**：按用户 2026-12-27 返工指令，总 context 最多 4 条且包含 pending（覆盖 v1.2 docs/02 §5.4 与 docs/05 §3.4 的「4 条更早 final + pending」旧表述）；未修改规格原文，详见 `.comate/specs/jingyi-m1-rework/doc.md`。
-6. **M2 离线待真机/真接口验证**：`AudioCaptureService`/`MicrophonePermission` 已随 `JingYi` target 在 CI 编译通过，但未经真机运行（`AVAudioApplication` 权限、`.playAndRecord` 路由、inputFormat、`AVAudioConverter` 重采样、tap 拷贝、中断/路由/mediaServicesReset、后台挂起恢复均待验证）；`MockTranslationEngine` 与临时舞台单元测试已通过，但未在模拟器做视觉/交互验收；`XunfeiWireModels` 的请求参数（`en_us`/`mandarin`/`ist_ed_open`/`from=en,to=cn`/`tts` 是否必传）与响应 JSON 结构、`sentenceKey` 的 `sn`/`seq` 假设全部**待真实控制台文档 + 真实脱敏 fixture 验证**，本轮未接真实讯飞接口。
+6. **M2 离线已完成真实编译与全量单测；真机/真实接口待验证**：`AudioCaptureService`/`MicrophonePermission` 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过，但未经真机运行（`AVAudioApplication` 权限、`.playAndRecord` 路由、inputFormat、`AVAudioConverter` 重采样、tap 拷贝、中断/路由/mediaServicesReset、后台挂起恢复均待验证）；`MockTranslationEngine` 与临时舞台单元测试已通过，但未在模拟器做人工视觉验收；`XunfeiWireModels` 的请求参数（`en_us`/`mandarin`/`ist_ed_open`/`from=en,to=cn`/`tts` 是否必传）与响应 JSON 结构、`sentenceKey` 的 `sn`/`seq` 假设全部**待真实控制台文档 + 真实脱敏 fixture 验证**，本轮未接真实讯飞接口。
+7. **字幕文字大小（显示设置）待 Codemagic 新构建确认**：`DisplayStyle`/`DisplaySettingsStore`/`DisplaySettingsView` 与舞台接入已完成，14 个新测试（全仓 268）与 5 个静态校验脚本通过（27/34/57/22/50）；**Codemagic 新构建结果待验证**；设置页与舞台在 0.80–1.60 下的实际视觉/自动换行/滚底未做人工验收；当前 DEBUG 通过启动参数 `-showDisplaySettings` 进入设置页，M5 再接入设置首页与隐藏手势。
 
 ## 规格已确认决策（v1.2 README §9）
 
@@ -248,16 +262,18 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 - 系统通知横幅与辅助触控无法被 App 完全隐藏；设置向导会引导开启专注模式/引导式访问。
 - `UIRequiresFullScreen = YES` 时系统不提供 Split View。
 - 当前 App 图标为 M0 占位图（暖纸白 + 墨绿字幕条），M6 可替换正式图标。
-- `PrivacyInfo.xcprivacy` 已预声明 UserDefaults reason `CA92.1`（M5 `AppConfigStore` 使用）；M1–M4 尚未调用。
+- `PrivacyInfo.xcprivacy` 已声明 UserDefaults reason `CA92.1`；当前 `DisplaySettingsStore`（key `display.fontScale`）已实际使用 UserDefaults，M5 `AppConfigStore` 继续沿用同一 reason。
 
 ## 里程碑
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
-| M0 | 文档踏勘、工程骨架、空测试、静态校验、README | 已完成（构建/测试待 Mac 验证） |
-| M1 | 领域模型 + 纯逻辑模块 + 全部单元测试（含 AnswerTagParser 来源校验/降级、half-covered 夹具解析、SSE、XunfeiAuth、XunfeiResultAssembler、KnowledgeImporter、PromptBuilder） | 返工与 3 个遗留修复完成；CI 构建通过，实跑 M1 测试发现 2 个 `SSEDecoderTests` 失败（已修复，连同 assembler `ls` 语义修复待重跑验证）；**未正式通过** |
-| M2 | 麦克风采集 + 讯飞 adapter + Mock 引擎 + 临时字幕 UI；无声审计开始 | **离线部分完成**：AudioCaptureService / MockTranslationEngine / 临时字幕舞台 / XunfeiWireModels 骨架；CI 构建通过，M2 31 个测试实跑 30 通过、1 失败（assembler `ls` 语义，已修复待重跑验证）；真实讯飞 adapter 与真实接口验证未开始 |
+| M0 | 文档踏勘、工程骨架、空测试、静态校验、README | 已完成真实编译与全量单测 |
+| M1 | 领域模型 + 纯逻辑模块 + 全部单元测试（含 AnswerTagParser 来源校验/降级、half-covered 夹具解析、SSE、XunfeiAuth、XunfeiResultAssembler、KnowledgeImporter、PromptBuilder） | **已完成真实编译与全量单测**（Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，254/254 `TEST SUCCEEDED`，commit `0f8c40e`） |
+| M2 | 麦克风采集 + 讯飞 adapter + Mock 引擎 + 临时字幕 UI；无声审计开始 | **离线阶段已完成真实编译与全量单测**：AudioCaptureService / MockTranslationEngine / 临时字幕舞台 / XunfeiWireModels 骨架（254/254 `TEST SUCCEEDED`）；**真机音频与真实讯飞接口待验证**；真实讯飞 adapter 与真实接口验证未开始 |
 | M3 | 段落聚合接入 + 回答队列 + LLM 客户端 + 回答 UI | 未开始 |
 | M4 | 备课知识库导入/索引/混合检索 + 三种来源标签 + 测试检索 | 未开始 |
 | M5 | 设置向导、Keychain、自动运行、全屏、生命周期、重试、隐藏手势、DEBUG 演示模式 | 未开始 |
 | M6 | 加固、图标、隐私清单复核、验证记录、真机验收 | 未开始 |
+
+> 额外功能（非里程碑）：**字幕文字大小 / 显示设置**（见「当前状态」；M3 的 `AIAnswerColumn` 必须复用 `DisplayStyle` 与 `DisplaySettingsStore.fontScale`）。

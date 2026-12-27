@@ -1,7 +1,7 @@
 # 静译 iPad · M1 交付总结（jingyi-m1-pure-logic）
 
 日期：2026-12-27
-里程碑：M1（纯逻辑与单元测试）——代码与测试已写完，**Windows 静态校验通过；Xcode 编译与 XCTest 未运行，全部标「待验证」**。
+里程碑：M1（纯逻辑与单元测试）——代码与测试已写完。**状态更新（2026-12-27）：M1 已完成真实编译与全量单测** —— Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，提交 `0f8c40e`，254 个测试全部通过（254/254），日志 `TEST SUCCEEDED`；真机音频与真实讯飞接口仍待验证。此前 Windows 静态校验记录与「待验证」清单保留作历史记录。
 规格基线：`JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/`（v1.1 已废弃，不再采用）。
 已落实 v1.2 决策：R3（half-covered 夹具，主 sample 未改）、R4（仅工程配置沿用锁定全屏，不涉及 M1 逻辑）、R5（Domain 已有 `.cancelled` 状态；取消逻辑在 M3）、R8（M1 不涉及 Keychain）。
 

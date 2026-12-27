@@ -1,7 +1,8 @@
 # 静译 iPad · M1 返工遗留修复与 CI 记录（jingyi-m1-rework-2）
 
 日期：2026-12-27
-状态：3 个遗留项已修复并推送（commit `2118b5a`）；**GitHub Actions 未获得编译/测试结果（hosted macOS runner 容量问题，未分配到 runner）**；M1 **未正式通过**。
+状态（后续更新）：**M1 已完成真实编译与全量单测** —— Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，提交 `0f8c40e`，254 个测试全部通过（254/254），日志 `TEST SUCCEEDED`。真机音频与真实讯飞接口仍待验证。
+历史状态（当时）：3 个遗留项已修复并推送（commit `2118b5a`）；GitHub Actions 未获得编译/测试结果（hosted macOS runner 容量问题，未分配到 runner）。
 
 ## 1. 遗留修复
 

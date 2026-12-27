@@ -270,13 +270,44 @@ check("stage model is @MainActor @Observable", "@MainActor" in model_file and "@
 check("stage model upsert + final immutability + recent 3 + demo flag", all(token in model_file for token in ("guard !captions[index].isFinal", "Array(captions.suffix(3))", "isDemo", "maxStoredCaptions = 50", '正在恢复字幕连接…', '正在聆听…')))
 
 view_file = read(ROOT / "JingYi/UI/Runtime/SubtitleStageView.swift")
-forbidden_ui = ["Button", "TextField", "SecureField", "NavigationStack", "TabView", "Slider(", "Toggle(", "Link(", "Menu", "toolbar"]
+display_style_file = read(ROOT / "JingYi/UI/Display/DisplayStyle.swift")
+forbidden_ui = ["Button", "TextField", "SecureField", "NavigationStack", "TabView", "Slider(", "Stepper(", "Toggle(", "Link(", "Menu", "toolbar"]
 found_ui = [token for token in forbidden_ui if token in view_file]
 check("temporary stage has no interactive controls", not found_ui, repr(found_ui))
-check("temporary stage has demo label + hidden system UI + warm paper colors", all(token in view_file for token in ('Text("演示模式")', ".statusBarHidden(true)", ".persistentSystemOverlays(.hidden)", "0xF6 / 255.0", "0x15 / 255.0", "size: 30", "size: 32", "isLatest ? 1.0 : 0.6")))
+check(
+    "temporary stage uses shared DisplayStyle + demo label + hidden system UI",
+    all(token in view_file for token in (
+        'Text("演示模式")',
+        ".statusBarHidden(true)",
+        ".persistentSystemOverlays(.hidden)",
+        "DisplayStyle.paper",
+        "DisplayStyle.ink",
+        "DisplayStyle.font(for: .englishCaption, scale: scale)",
+        "DisplayStyle.font(for: .chineseCaption, scale: scale)",
+        "DisplayStyle.font(for: .label, scale: scale)",
+        "DisplayStyle.font(for: .status, scale: scale)",
+        "displaySettings.fontScale",
+        "DisplayStyle.olderCaptionOpacity",
+    )) and all(token in display_style_file for token in (
+        "0xF6 / 255.0",
+        "0x15 / 255.0",
+        "case .englishCaption: return 30",
+        "case .chineseCaption: return 32",
+    )),
+)
 
 root_file = read(ROOT / "JingYi/App/RootView.swift")
-check("RootView shows Mock stage only in DEBUG; Release keeps placeholder", "#if DEBUG" in root_file and "SubtitleStageView(model: demoStageModel)" in root_file and "MockTranslationEngine" in root_file and "isDemo: true" in root_file and "#else" in root_file and 'Text("静译")' in root_file)
+check(
+    "RootView shows Mock stage only in DEBUG; Release keeps placeholder",
+    "#if DEBUG" in root_file
+    and "SubtitleStageView(model: demoStageModel, displaySettings: displaySettings)" in root_file
+    and "DisplaySettingsView(store: displaySettings)" in root_file
+    and "-showDisplaySettings" in root_file
+    and "MockTranslationEngine" in root_file
+    and "isDemo: true" in root_file
+    and "#else" in root_file
+    and 'Text("静译")' in root_file,
+)
 
 wire_file = read(ROOT / "JingYi/Engines/Xunfei/XunfeiWireModels.swift")
 check("wire config centralized and marked pending verification", "待验证" in wire_file and "struct XunfeiRequestConfig" in wire_file and 'static let `default` = XunfeiRequestConfig()' in wire_file)

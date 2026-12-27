@@ -1,0 +1,261 @@
+import Foundation
+import Observation
+
+/// 默认重试等待（可注入替换；测试使用 0 延迟或立即返回，不真实 sleep）。
+let defaultAnswerPipelineSleep: @Sendable (TimeInterval) async -> Void = { seconds in
+    guard seconds > 0 else { return }
+    let nanoseconds = UInt64(seconds * 1_000_000_000)
+    try? await Task.sleep(nanoseconds: nanoseconds)
+}
+
+/// 回答生成管线（docs/02 §5.5）：单 worker、question 优先、不抢占当前 streaming、
+/// pending statement 最多 2 个、可重试错误重试一次（复用同一 `AIAnswer.id`）、切后台取消并保留正文。
+/// 字幕事件处理只同步调用 `enqueue`，不会等待 LLM。
+@MainActor
+@Observable
+final class AnswerPipeline {
+    static let maxStoredAnswers = 50
+    static let visibleAnswerLimit = 3
+    static let retryNoticeMessage = "AI 回答暂时不可用，正在重试…"
+
+    @ObservationIgnored private let client: LLMClient
+    @ObservationIgnored private let candidatesProvider: @MainActor (AnswerJob) -> [KnowledgeHit]
+    @ObservationIgnored private let retryDelay: TimeInterval
+    @ObservationIgnored private let sleep: @Sendable (TimeInterval) async -> Void
+    @ObservationIgnored private var queue = AnswerJobQueue()
+    @ObservationIgnored private var workerTask: Task<Void, Never>?
+    @ObservationIgnored private var workerGeneration: UInt64 = 0
+
+    private(set) var answers: [AIAnswer] = []
+    private(set) var runningJobID: UUID?
+    /// 401/403/402/404/配置错误后置位：新任务不再发请求，直接失败提示；`reset()` / `resumeAfterConfigurationFix()` 清除。
+    private(set) var pausedErrorMessage: String?
+
+    init(
+        client: LLMClient,
+        candidatesProvider: @escaping @MainActor (AnswerJob) -> [KnowledgeHit] = { _ in [] },
+        retryDelay: TimeInterval = 1.0,
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = defaultAnswerPipelineSleep
+    ) {
+        self.client = client
+        self.candidatesProvider = candidatesProvider
+        self.retryDelay = max(0, retryDelay)
+        self.sleep = sleep
+    }
+
+    var visibleAnswers: [AIAnswer] {
+        Array(answers.filter(AnswerPresentation.isVisible).suffix(Self.visibleAnswerLimit))
+    }
+
+    var pendingJobCount: Int { queue.pendingCount }
+    var pendingQuestionCount: Int { queue.pendingQuestionCount }
+    var pendingStatementCount: Int { queue.pendingStatementCount }
+    var isWorking: Bool { workerTask != nil }
+
+    // MARK: - Public API
+
+    /// 同步入队：创建 `.queued` AIAnswer、入队、裁剪旧 statement、按需启动 worker。不等待 LLM。
+    func enqueue(_ job: AnswerJob) {
+        if answerIndex(for: job.id) == nil {
+            let answer = AIAnswer(
+                id: job.id,
+                kind: job.kind,
+                targetEnglish: job.targetEnglish,
+                targetChinese: job.targetChinese,
+                status: .queued,
+                createdAt: job.createdAt
+            )
+            answers.append(answer)
+            if answers.count > Self.maxStoredAnswers {
+                answers.removeFirst(answers.count - Self.maxStoredAnswers)
+            }
+        }
+        let dropped = queue.enqueue(job)
+        for droppedJob in dropped {
+            markCancelled(droppedJob.id)
+        }
+        startWorkerIfNeeded()
+    }
+
+    /// 切后台（R5）：取消未开始任务 + 当前 streaming；保留已显示正文；队列清空，回前台不重放。
+    func cancelAllForSuspend() {
+        workerGeneration &+= 1
+        workerTask?.cancel()
+        workerTask = nil
+        let pendingJobs = queue.removeAll()
+        for job in pendingJobs {
+            markCancelled(job.id)
+        }
+        if let runningID = runningJobID {
+            markCancelled(runningID)
+            runningJobID = nil
+        }
+    }
+
+    func reset() {
+        workerGeneration &+= 1
+        workerTask?.cancel()
+        workerTask = nil
+        _ = queue.removeAll()
+        runningJobID = nil
+        pausedErrorMessage = nil
+        answers.removeAll()
+    }
+
+    func resumeAfterConfigurationFix() {
+        pausedErrorMessage = nil
+    }
+
+    // MARK: - Worker
+
+    private func startWorkerIfNeeded() {
+        guard workerTask == nil, !queue.pending.isEmpty else { return }
+        workerGeneration &+= 1
+        let generation = workerGeneration
+        workerTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.runWorker(generation: generation)
+        }
+    }
+
+    private func runWorker(generation: UInt64) async {
+        while !Task.isCancelled, workerGeneration == generation, let job = queue.dequeue() {
+            runningJobID = job.id
+            await run(job)
+            guard workerGeneration == generation else { return }
+            runningJobID = nil
+        }
+        guard workerGeneration == generation else { return }
+        runningJobID = nil
+        workerTask = nil
+    }
+
+    private func run(_ job: AnswerJob) async {
+        guard answerIndex(for: job.id) != nil else { return }
+        if let pausedErrorMessage {
+            markFailed(job.id, message: pausedErrorMessage)
+            return
+        }
+
+        let candidates = candidatesProvider(job)
+        let messages = AnswerPromptBuilder.build(AnswerPromptInput(
+            kind: job.kind,
+            targetEnglish: job.targetEnglish,
+            targetChinese: job.targetChinese,
+            context: job.context,
+            candidates: candidates
+        ))
+        let validSourceIDs = Set(candidates.map(\.promptID))
+        var titles: [String: String] = [:]
+        for hit in candidates {
+            let title = hit.chunk.itemTitle.flatMap { $0.isEmpty ? nil : $0 } ?? hit.chunk.documentTitle
+            titles[hit.promptID] = title
+        }
+
+        var attempt = 0
+        while true {
+            if attempt > 0 {
+                // 重试前清空正文，避免拼接两次输出；复用同一个 AIAnswer.id。
+                clearBody(job.id)
+            }
+            setStreaming(job.id)
+            var parser = AnswerTagParser()
+            do {
+                for try await delta in client.stream(messages: messages) {
+                    if Task.isCancelled { throw LLMClientError.cancelled }
+                    let parsed = parser.ingest(delta)
+                    applyPartial(parsed, to: job.id)
+                }
+                if Task.isCancelled { throw LLMClientError.cancelled }
+                let final = parser.finish(validSourceIDs: validSourceIDs, titles: titles)
+                guard !final.chinese.isEmpty || !final.english.isEmpty else {
+                    throw LLMClientError.emptyResponse
+                }
+                applyFinal(final, to: job.id)
+                return
+            } catch {
+                let llmError = (error as? LLMClientError) ?? LLMClientError.mapTransportError(error)
+                if Task.isCancelled || llmError == .cancelled {
+                    markCancelled(job.id)
+                    return
+                }
+                if llmError.isRetryable && attempt == 0 {
+                    markFailed(job.id, message: Self.retryNoticeMessage)
+                    attempt += 1
+                    let jitter = retryDelay > 0 ? Double.random(in: 0...(retryDelay * 0.2)) : 0
+                    await sleep(retryDelay + jitter)
+                    if Task.isCancelled {
+                        markCancelled(job.id)
+                        return
+                    }
+                    continue
+                }
+                if llmError.isConfigurationPause {
+                    pausedErrorMessage = llmError.userMessage
+                    let dropped = queue.removePendingStatements()
+                    for droppedJob in dropped {
+                        markCancelled(droppedJob.id)
+                    }
+                }
+                markFailed(job.id, message: llmError.userMessage)
+                return
+            }
+        }
+    }
+
+    // MARK: - Answer mutations（只改 answers 中同 id 的项，不触碰 captions）
+
+    private func answerIndex(for id: UUID) -> Int? {
+        answers.firstIndex(where: { $0.id == id })
+    }
+
+    private func setStreaming(_ id: UUID) {
+        guard let index = answerIndex(for: id) else { return }
+        answers[index].status = .streaming
+        answers[index].errorMessage = nil
+        answers[index].completedAt = nil
+    }
+
+    private func clearBody(_ id: UUID) {
+        guard let index = answerIndex(for: id) else { return }
+        answers[index].chinese = ""
+        answers[index].english = ""
+        answers[index].mode = nil
+        answers[index].sourceTitles = []
+        answers[index].errorMessage = nil
+    }
+
+    private func applyPartial(_ parsed: ParsedAnswer, to id: UUID) {
+        guard let index = answerIndex(for: id) else { return }
+        answers[index].chinese = parsed.chinese
+        answers[index].english = parsed.english
+        if let mode = parsed.mode {
+            answers[index].mode = mode
+        }
+    }
+
+    private func applyFinal(_ parsed: ParsedAnswer, to id: UUID) {
+        guard let index = answerIndex(for: id) else { return }
+        answers[index].chinese = parsed.chinese
+        answers[index].english = parsed.english
+        answers[index].mode = parsed.mode
+        answers[index].sourceTitles = parsed.sourceTitles
+        answers[index].status = .completed
+        answers[index].errorMessage = nil
+        answers[index].completedAt = Date()
+    }
+
+    private func markFailed(_ id: UUID, message: String) {
+        guard let index = answerIndex(for: id) else { return }
+        answers[index].status = .failed
+        answers[index].errorMessage = message
+        answers[index].completedAt = Date()
+    }
+
+    private func markCancelled(_ id: UUID) {
+        guard let index = answerIndex(for: id) else { return }
+        answers[index].status = .cancelled
+        answers[index].errorMessage = nil
+        answers[index].completedAt = Date()
+    }
+}

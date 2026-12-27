@@ -1,0 +1,281 @@
+import Foundation
+
+/// LLM 服务配置（OpenAI 兼容 Chat Completions）。`apiKey` 只保存在内存/Keychain 中，禁止写入日志或错误文本。
+struct LLMConfiguration: Equatable, Sendable {
+    var baseURL: String
+    var model: String
+    var apiKey: String
+    var temperature: Double
+    var maxTokens: Int
+    /// 仅 DEBUG 本地 mock server 使用；正式配置必须为 false（只允许 https）。
+    var allowInsecureHTTP: Bool
+
+    static let defaultBaseURL = "https://api.deepseek.com"
+    static let defaultModel = "deepseek-chat"
+
+    init(
+        baseURL: String = LLMConfiguration.defaultBaseURL,
+        model: String = LLMConfiguration.defaultModel,
+        apiKey: String,
+        temperature: Double = 0.2,
+        maxTokens: Int = 800,
+        allowInsecureHTTP: Bool = false
+    ) {
+        self.baseURL = baseURL
+        self.model = model
+        self.apiKey = apiKey
+        self.temperature = temperature
+        self.maxTokens = maxTokens
+        self.allowInsecureHTTP = allowInsecureHTTP
+    }
+
+    /// 不含 apiKey，禁止把密钥写进日志/错误文本。
+    var redactedDescription: String {
+        "\(model) @ \(baseURL)"
+    }
+}
+
+/// 请求体（docs/03 §3.1）：`model`、`messages`、`stream: true`、`temperature`、`max_tokens`。
+struct LLMChatRequest: Encodable, Equatable, Sendable {
+    let model: String
+    let messages: [ChatMessage]
+    let stream: Bool
+    let temperature: Double
+    let maxTokens: Int
+
+    enum CodingKeys: String, CodingKey {
+        case model
+        case messages
+        case stream
+        case temperature
+        case maxTokens = "max_tokens"
+    }
+}
+
+/// LLM 客户端错误。`userMessage` 只给出简短中文提示，绝不包含服务端原文、响应体或密钥。
+enum LLMClientError: Error, Equatable, LocalizedError {
+    case configuration(String)
+    case authentication
+    case insufficientBalance
+    case notFound
+    case rateLimited
+    case server(status: Int)
+    case transport(String)
+    case invalidResponse
+    case streamError(String)
+    case emptyResponse
+    case cancelled
+
+    var isRetryable: Bool {
+        switch self {
+        case .rateLimited, .server, .transport:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// 暂停后续 AI 任务、需要用户改配置的错误（docs/02 §7.2）。
+    var isConfigurationPause: Bool {
+        switch self {
+        case .authentication, .insufficientBalance, .notFound, .configuration:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var userMessage: String {
+        switch self {
+        case .configuration(let message):
+            return message
+        case .authentication:
+            return "AI 服务鉴权失败，请检查设置"
+        case .insufficientBalance:
+            return "AI 服务余额不足"
+        case .notFound:
+            return "AI 地址或模型不存在"
+        case .rateLimited:
+            return "AI 服务繁忙，请稍后再试"
+        case .server:
+            return "AI 服务暂时不可用"
+        case .transport:
+            return "AI 回答连接中断"
+        case .invalidResponse:
+            return "AI 服务返回异常"
+        case .streamError:
+            return "AI 服务返回错误"
+        case .emptyResponse:
+            return "AI 返回了空回答"
+        case .cancelled:
+            return "AI 回答已取消"
+        }
+    }
+
+    var errorDescription: String? {
+        userMessage
+    }
+
+    /// 纯函数：HTTP 状态 → 错误（不读取 body 内容进错误，避免泄漏）。
+    static func mapHTTPStatus(_ status: Int) -> LLMClientError {
+        switch status {
+        case 401, 403:
+            return .authentication
+        case 402:
+            return .insufficientBalance
+        case 404:
+            return .notFound
+        case 429:
+            return .rateLimited
+        case 500...599:
+            return .server(status: status)
+        default:
+            return .server(status: status)
+        }
+    }
+
+    /// 纯函数：URL 归一化配置错误 → 非重试、进入配置暂停态的错误。
+    static func mapConfigurationError(_ error: LLMConfigurationError) -> LLMClientError {
+        .configuration(error.errorDescription ?? "AI 服务地址格式无效")
+    }
+
+    /// 纯函数：URLSession/URLError → 错误。
+    static func mapTransportError(_ error: Error) -> LLMClientError {
+        if error is CancellationError {
+            return .cancelled
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .cancelled:
+                return .cancelled
+            case .timedOut, .networkConnectionLost, .notConnectedToInternet,
+                 .cannotConnectToHost, .dnsLookupFailed, .cannotFindHost,
+                 .internationalRoamingOff, .dataNotAllowed:
+                return .transport("网络连接中断")
+            default:
+                return .transport("AI 请求失败")
+            }
+        }
+        return .transport("AI 请求失败")
+    }
+}
+
+/// 纯函数请求构造（可单测）。
+enum LLMRequestBuilder {
+    static let requestTimeout: TimeInterval = 60
+    static let resourceTimeout: TimeInterval = 600
+    static let maxErrorBodyBytes = 65_536
+
+    static func makeRequest(configuration: LLMConfiguration, messages: [ChatMessage]) throws -> URLRequest {
+        let url = try LLMURLNormalizer.chatCompletionsURL(
+            from: configuration.baseURL,
+            allowInsecureHTTP: configuration.allowInsecureHTTP
+        )
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = requestTimeout
+        request.setValue("Bearer \(configuration.apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        let body = LLMChatRequest(
+            model: configuration.model,
+            messages: messages,
+            stream: true,
+            temperature: configuration.temperature,
+            maxTokens: configuration.maxTokens
+        )
+        request.httpBody = try JSONEncoder().encode(body)
+        return request
+    }
+}
+
+/// 第二段回答 LLM 的归一化流式协议：逐 delta 产出模型原始文本（含 `<use>` 等协议标签，由 `AnswerTagParser` 消费）。
+protocol LLMClient: AnyObject {
+    func stream(messages: [ChatMessage]) -> AsyncThrowingStream<String, Error>
+}
+
+/// OpenAI 兼容 Chat Completions 流式客户端（docs/03 §3）。
+/// 真实 SSE 解析复用 `SSEDecoder`；`URLSession` 可注入以便测试用 `URLProtocol` 桩，不访问真实网络。
+final class OpenAICompatibleLLMClient: LLMClient {
+    private let configuration: LLMConfiguration
+    private let session: URLSession
+
+    init(configuration: LLMConfiguration, session: URLSession? = nil) {
+        self.configuration = configuration
+        if let session {
+            self.session = session
+        } else {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = LLMRequestBuilder.requestTimeout
+            config.timeoutIntervalForResource = LLMRequestBuilder.resourceTimeout
+            self.session = URLSession(configuration: config)
+        }
+    }
+
+    func stream(messages: [ChatMessage]) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let request = try LLMRequestBuilder.makeRequest(configuration: configuration, messages: messages)
+                    let (bytes, response) = try await session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else {
+                        continuation.finish(throwing: LLMClientError.invalidResponse)
+                        return
+                    }
+                    guard (200...299).contains(http.statusCode) else {
+                        // 有上限读取错误体（≤64KB），但不把原文放进错误/UI/日志。
+                        var collected = Data()
+                        collected.reserveCapacity(1024)
+                        for try await byte in bytes {
+                            if collected.count >= LLMRequestBuilder.maxErrorBodyBytes { break }
+                            collected.append(byte)
+                        }
+                        continuation.finish(throwing: LLMClientError.mapHTTPStatus(http.statusCode))
+                        return
+                    }
+                    let contentType = http.value(forHTTPHeaderField: "Content-Type")
+                    var decoder = SSEDecoder(contentType: contentType)
+                    for try await line in bytes.lines {
+                        if Task.isCancelled { throw CancellationError() }
+                        let events = decoder.consume(line + "\n")
+                        if Self.finishIfNeeded(events, continuation: continuation) { return }
+                    }
+                    if Task.isCancelled { throw CancellationError() }
+                    if Self.finishIfNeeded(decoder.finish(), continuation: continuation) { return }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish(throwing: LLMClientError.cancelled)
+                } catch let error as LLMConfigurationError {
+                    continuation.finish(throwing: LLMClientError.mapConfigurationError(error))
+                } catch let error as LLMClientError {
+                    continuation.finish(throwing: error)
+                } catch {
+                    continuation.finish(throwing: LLMClientError.mapTransportError(error))
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    /// 返回 true 表示流已结束（done / 错误帧）。
+    private static func finishIfNeeded(
+        _ events: [SSEEvent],
+        continuation: AsyncThrowingStream<String, Error>.Continuation
+    ) -> Bool {
+        for event in events {
+            switch event {
+            case .delta(let text):
+                continuation.yield(text)
+            case .serverError:
+                continuation.finish(throwing: LLMClientError.streamError("AI 服务返回错误"))
+                return true
+            case .done:
+                continuation.finish()
+                return true
+            }
+        }
+        return false
+    }
+}

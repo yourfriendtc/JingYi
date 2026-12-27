@@ -1,0 +1,483 @@
+import XCTest
+@testable import JingYi
+
+private final class FakeTranslationEngine: SpeechTranslationEngine {
+    let events: AsyncStream<TranslationEngineEvent>
+    private let continuation: AsyncStream<TranslationEngineEvent>.Continuation
+
+    private(set) var connectCount = 0
+    private(set) var disconnectCount = 0
+    private(set) var finishCount = 0
+    private(set) var pushedChunks: [AudioChunk] = []
+    var connectError: Error?
+
+    init() {
+        let (stream, cont) = AsyncStream<TranslationEngineEvent>.makeStream()
+        self.events = stream
+        self.continuation = cont
+    }
+
+    func connect() async throws {
+        connectCount += 1
+        if let connectError {
+            throw connectError
+        }
+    }
+
+    func push(_ chunk: AudioChunk) async {
+        pushedChunks.append(chunk)
+    }
+
+    func finish() async {
+        finishCount += 1
+    }
+
+    func disconnect() async {
+        disconnectCount += 1
+        continuation.yield(.state(.idle))
+    }
+
+    func send(_ event: TranslationEngineEvent) {
+        continuation.yield(event)
+    }
+
+    func finishStream() {
+        continuation.finish()
+    }
+}
+
+@MainActor
+final class AutoSessionCoordinatorTests: XCTestCase {
+
+    private func makeCoordinator(
+        engine: FakeTranslationEngine = FakeTranslationEngine(),
+        client: FakeLLMClient,
+        scheduler: ManualSessionScheduler? = nil,
+        policy: AutoAnswerPolicy = AutoAnswerPolicy(),
+        candidatesProvider: @escaping @MainActor (AnswerJob) -> [KnowledgeHit] = { _ in [] },
+        isDemo: Bool = false
+    ) -> AutoSessionCoordinator {
+        AutoSessionCoordinator(
+            engine: engine,
+            llmClient: client,
+            policy: policy,
+            scheduler: scheduler ?? ManualSessionScheduler(),
+            candidatesProvider: candidatesProvider,
+            retryDelay: 0,
+            retrySleep: { _ in },
+            isDemo: isDemo
+        )
+    }
+
+    private func generalScript(zh: String, en: String) -> [FakeLLMStep] {
+        [.delta("<use>general</use><sources>none</sources><zh>\(zh)</zh><en>\(en)</en>")]
+    }
+
+    // MARK: - Ported M2 stage model tests
+
+    func testStartSubscribesToEventsAndStopDisconnects() async {
+        let engine = FakeTranslationEngine()
+        let coordinator = makeCoordinator(engine: engine, client: FakeLLMClient(), isDemo: true)
+
+        await coordinator.start()
+        XCTAssertEqual(engine.connectCount, 1)
+        XCTAssertTrue(coordinator.isDemo)
+        XCTAssertEqual(coordinator.connectionState, .connecting)
+
+        let id = UUID()
+        engine.send(.caption(CaptionSnapshot(id: id, english: "Hello", chinese: "", isFinal: false)))
+        await waitUntilCondition { coordinator.captions.count == 1 }
+        XCTAssertEqual(coordinator.captions[0].english, "Hello")
+
+        await coordinator.stop()
+        XCTAssertEqual(engine.disconnectCount, 1)
+        engine.finishStream()
+    }
+
+    func testCaptionUpsertAndFinalImmutability() {
+        let coordinator = makeCoordinator(client: FakeLLMClient())
+        let id = UUID()
+
+        coordinator.handle(.caption(CaptionSnapshot(id: id, english: "Hello", chinese: "", isFinal: false)))
+        coordinator.handle(.caption(CaptionSnapshot(id: id, english: "Hello world", chinese: "你好", isFinal: false)))
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.captions[0].english, "Hello world")
+        XCTAssertEqual(coordinator.captions[0].chinese, "你好")
+        XCTAssertFalse(coordinator.captions[0].isFinal)
+
+        coordinator.handle(.caption(CaptionSnapshot(id: id, english: "Hello world.", chinese: "你好。", isFinal: true)))
+        XCTAssertTrue(coordinator.captions[0].isFinal)
+        XCTAssertEqual(coordinator.captions[0].english, "Hello world.")
+        XCTAssertEqual(coordinator.captions[0].chinese, "你好。")
+
+        // final 后同一 id 的更新必须忽略
+        coordinator.handle(.caption(CaptionSnapshot(id: id, english: "Late overwrite", chinese: "迟到的修改", isFinal: false)))
+        XCTAssertEqual(coordinator.captions[0].english, "Hello world.")
+        XCTAssertEqual(coordinator.captions[0].chinese, "你好。")
+        XCTAssertTrue(coordinator.captions[0].isFinal)
+    }
+
+    func testVisibleCaptionsAreLastThree() {
+        let coordinator = makeCoordinator(client: FakeLLMClient())
+        for index in 0..<4 {
+            let id = UUID()
+            coordinator.handle(.caption(CaptionSnapshot(id: id, english: "Sentence \(index)", chinese: "句子 \(index)", isFinal: true)))
+        }
+        XCTAssertEqual(coordinator.captions.count, 4)
+        XCTAssertEqual(coordinator.visibleCaptions.map(\.english), ["Sentence 1", "Sentence 2", "Sentence 3"])
+    }
+
+    func testStoredCaptionsAreBounded() {
+        let coordinator = makeCoordinator(client: FakeLLMClient())
+        for index in 0..<55 {
+            coordinator.handle(.caption(CaptionSnapshot(id: UUID(), english: "Sentence \(index)", chinese: "句子", isFinal: true)))
+        }
+        XCTAssertEqual(coordinator.captions.count, 50)
+        XCTAssertEqual(coordinator.visibleCaptions.map(\.english), ["Sentence 52", "Sentence 53", "Sentence 54"])
+    }
+
+    func testRuntimeNoticeMapping() {
+        let coordinator = makeCoordinator(client: FakeLLMClient())
+        XCTAssertNil(coordinator.runtimeNotice)
+
+        coordinator.handle(.state(.connecting))
+        XCTAssertEqual(coordinator.runtimeNotice, "正在连接…")
+
+        coordinator.handle(.state(.listening))
+        XCTAssertEqual(coordinator.runtimeNotice, "正在聆听…")
+
+        coordinator.handle(.state(.reconnecting(attempt: 2)))
+        XCTAssertEqual(coordinator.runtimeNotice, "正在恢复字幕连接…")
+
+        coordinator.handle(.state(.failed("讯飞鉴权失败，请重新设置")))
+        XCTAssertEqual(coordinator.runtimeNotice, "讯飞鉴权失败，请重新设置")
+
+        coordinator.handle(.state(.listening))
+        coordinator.handle(.caption(CaptionSnapshot(id: UUID(), english: "Hi", chinese: "你好", isFinal: true)))
+        XCTAssertNil(coordinator.runtimeNotice, "正常聆听且有字幕时保持安静")
+    }
+
+    func testDiagnosticEventsAreNotShown() {
+        let coordinator = makeCoordinator(client: FakeLLMClient())
+        coordinator.handle(.diagnostic("debug only"))
+        XCTAssertTrue(coordinator.captions.isEmpty)
+        XCTAssertNil(coordinator.runtimeNotice)
+    }
+
+    func testStartFailureSetsFailedNotice() async {
+        let engine = FakeTranslationEngine()
+        engine.connectError = AudioCaptureError.engineStartFailed
+        let coordinator = makeCoordinator(engine: engine, client: FakeLLMClient())
+
+        await coordinator.start()
+        XCTAssertEqual(coordinator.connectionState, .failed("字幕连接失败"))
+        XCTAssertEqual(coordinator.runtimeNotice, "字幕连接失败")
+    }
+
+    // MARK: - M3: aggregator wiring / pipeline integration
+
+    func testQuestionFinalSynchronouslyCreatesQueuedJobWithoutAwaitingAI() async {
+        let client = FakeLLMClient(scripts: [generalScript(zh: "回答", en: "Answer")])
+        let coordinator = makeCoordinator(client: client)
+        let id = UUID()
+
+        // 同步调用（无 await）：字幕与 queued 回答立即出现，AI 尚未发起请求。
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: id,
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertTrue(coordinator.captions[0].isFinal)
+        XCTAssertEqual(coordinator.visibleCaptions.count, 1)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(coordinator.answers[0].status, .queued)
+        XCTAssertEqual(coordinator.answers[0].kind, .question)
+        XCTAssertEqual(client.requestCount, 0, "字幕事件处理不得等待或立即发起 AI 请求")
+
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(client.requestCount, 1)
+        XCTAssertEqual(coordinator.visibleAnswers.count, 1)
+        XCTAssertEqual(coordinator.answers[0].mode, .general)
+        XCTAssertFalse(coordinator.answers[0].chinese.isEmpty)
+        XCTAssertFalse(coordinator.answers[0].chinese.contains("<"))
+    }
+
+    func testStatementFinalWaitsForFlushDelayThenCreatesStatementJob() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [generalScript(zh: "解释", en: "Explanation")])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Photosynthesis converts light energy into chemical energy.",
+            chinese: "光合作用把光能转化为化学能。",
+            isFinal: true
+        )))
+
+        XCTAssertTrue(coordinator.answers.isEmpty)
+        XCTAssertEqual(scheduler.scheduledDelays.first ?? -1, 2.2, accuracy: 0.0001)
+
+        scheduler.advance(by: 2.1)
+        XCTAssertTrue(coordinator.answers.isEmpty)
+
+        scheduler.advance(by: 0.2)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(coordinator.answers[0].kind, .statement)
+
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(client.requestCount, 1)
+        XCTAssertTrue(client.requests[0][1].content.contains("TASK: STATEMENT"))
+        XCTAssertTrue(client.requests[0][1].content.contains("Photosynthesis converts light energy into chemical energy."))
+    }
+
+    func testStatementForcedFlushAtMaxChars() async {
+        let scheduler = ManualSessionScheduler()
+        let policy = AutoAnswerPolicy(statementFlushDelay: 2.2, maxParagraphDuration: 25, maxParagraphChars: 20, contextCount: 4)
+        let client = FakeLLMClient(scripts: [generalScript(zh: "解释", en: "Explanation")])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler, policy: policy)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Photosynthesis converts light energy into chemical energy.",
+            chinese: "光合作用把光能转化为化学能。",
+            isFinal: true
+        )))
+
+        XCTAssertEqual(coordinator.answers.count, 1, "超过 maxParagraphChars 立即成段")
+        XCTAssertEqual(coordinator.answers[0].kind, .statement)
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+    }
+
+    func testStatementForcedFlushAtMaxDuration() async {
+        let scheduler = ManualSessionScheduler()
+        let policy = AutoAnswerPolicy(statementFlushDelay: 2.2, maxParagraphDuration: 1.0, maxParagraphChars: 900, contextCount: 4)
+        let client = FakeLLMClient(scripts: [generalScript(zh: "解释", en: "Explanation")])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler, policy: policy)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Sleep supports memory consolidation.",
+            chinese: "睡眠帮助巩固记忆。",
+            isFinal: true
+        )))
+        XCTAssertEqual(scheduler.scheduledDelays.first ?? -1, 1.0, accuracy: 0.0001, "计时不超过 maxParagraphDuration")
+        XCTAssertTrue(coordinator.answers.isEmpty)
+
+        scheduler.advance(by: 1.0)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+    }
+
+    func testDuplicateFinalCaptionIsIngestedOnlyOnce() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [generalScript(zh: "回答", en: "Answer")])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+        let id = UUID()
+        let snapshot = CaptionSnapshot(
+            id: id,
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )
+
+        coordinator.handle(.caption(snapshot))
+        coordinator.handle(.caption(snapshot))
+
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(client.requestCount, 1)
+
+        scheduler.advance(by: 5)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(client.requestCount, 1)
+    }
+
+    func testQuestionContextIncludesPendingStatementsAndClearsPending() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [generalScript(zh: "回答", en: "Answer")])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Sleep supports memory consolidation.",
+            chinese: "睡眠帮助巩固记忆。",
+            isFinal: true
+        )))
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(coordinator.answers[0].kind, .question)
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+
+        let userMessage = client.requests[0][1].content
+        XCTAssertTrue(userMessage.contains("TASK: QUESTION"))
+        XCTAssertTrue(userMessage.contains("Sleep supports memory consolidation."))
+        XCTAssertTrue(userMessage.contains("睡眠帮助巩固记忆。"))
+        XCTAssertTrue(userMessage.contains("LIVE CONTEXT"))
+
+        scheduler.advance(by: 5)
+        XCTAssertEqual(coordinator.answers.count, 1, "pending 陈述已进入问句上下文，不再单独回答")
+        XCTAssertEqual(client.requestCount, 1)
+    }
+
+    func testSuspendForBackgroundCancelsStreamingAndPendingAndResumeDoesNotReplay() async {
+        let engine = FakeTranslationEngine()
+        let scheduler = ManualSessionScheduler()
+        let gate = AsyncGate()
+        let client = FakeLLMClient(scripts: [
+            [.delta("<use>general</use><sources>none</sources><zh>流式正文</zh>"), .wait(gate)],
+            generalScript(zh: "新字幕回答", en: "New answer")
+        ])
+        let coordinator = makeCoordinator(engine: engine, client: client, scheduler: scheduler)
+
+        await coordinator.start()
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.first?.chinese == "流式正文" && coordinator.answers.first?.status == .streaming
+        }
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Pending statement.",
+            chinese: "待处理陈述。",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.answers.count, 1, "陈述仍在 2.2s pending 中")
+
+        await coordinator.suspendForBackground()
+
+        XCTAssertTrue(coordinator.isSuspended)
+        XCTAssertEqual(engine.finishCount, 1)
+        let cancelled = coordinator.answers[0]
+        XCTAssertEqual(cancelled.status, .cancelled)
+        XCTAssertEqual(cancelled.chinese, "流式正文", "切后台保留已显示正文")
+        XCTAssertEqual(AnswerPresentation.pausedSuffix(for: cancelled), "（已暂停）")
+
+        scheduler.advance(by: 5)
+        XCTAssertEqual(coordinator.answers.count, 1, "切后台丢弃 pending 陈述，不补发回答")
+
+        await coordinator.resumeIfNeeded()
+        XCTAssertFalse(coordinator.isSuspended)
+        XCTAssertEqual(engine.connectCount, 2)
+        XCTAssertEqual(coordinator.connectionState, .connecting)
+
+        gate.open()
+        try? await Task.sleep(nanoseconds: 5_000_000)
+        XCTAssertEqual(client.requestCount, 1, "回前台不重放旧任务")
+        XCTAssertEqual(coordinator.answers[0].status, .cancelled)
+        XCTAssertEqual(coordinator.answers[0].chinese, "流式正文")
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 2 && coordinator.answers[1].status == .completed
+        }
+        XCTAssertEqual(client.requestCount, 2)
+        XCTAssertEqual(coordinator.answers[1].chinese, "新字幕回答")
+        XCTAssertEqual(coordinator.visibleAnswers.count, 2)
+    }
+
+    func testAIFailureDoesNotBlockCaptionUpdates() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [[.fail(.authentication)]])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .failed }
+        XCTAssertEqual(coordinator.answers[0].errorMessage, "AI 服务鉴权失败，请检查设置")
+
+        // AI 失败后字幕照常更新
+        let secondID = UUID()
+        coordinator.handle(.caption(CaptionSnapshot(id: secondID, english: "Sleep supports memory consolidation.", chinese: "", isFinal: false)))
+        XCTAssertEqual(coordinator.captions.count, 2)
+        XCTAssertEqual(coordinator.visibleCaptions.count, 2)
+        coordinator.handle(.caption(CaptionSnapshot(id: secondID, english: "Sleep supports memory consolidation.", chinese: "睡眠帮助巩固记忆。", isFinal: true)))
+        XCTAssertTrue(coordinator.captions[1].isFinal)
+        XCTAssertEqual(coordinator.captions[1].chinese, "睡眠帮助巩固记忆。")
+
+        // 暂停态：后续陈述任务快速失败，不再发请求
+        scheduler.advance(by: 2.2)
+        XCTAssertEqual(coordinator.answers.count, 2)
+        await waitUntilCondition { coordinator.answers[1].status == .failed }
+        XCTAssertEqual(coordinator.answers[1].errorMessage, "AI 服务鉴权失败，请检查设置")
+        XCTAssertEqual(client.requestCount, 1)
+        XCTAssertEqual(coordinator.captions.count, 2, "字幕不受 AI 失败影响")
+    }
+
+    #if DEBUG
+    func testMockDemoChainWithMockEngineAndMockLLMClient() async {
+        let engine = MockTranslationEngine(stepDelay: 0, simulateReconnect: false, sleep: { _ in })
+        let client = MockLLMClient(chunkSize: 5, chunkDelay: 0, sleep: { _ in })
+        let scheduler = ManualSessionScheduler()
+        let coordinator = AutoSessionCoordinator(
+            engine: engine,
+            llmClient: client,
+            scheduler: scheduler,
+            retryDelay: 0,
+            retrySleep: { _ in },
+            isDemo: true
+        )
+
+        await coordinator.start()
+
+        // 1. Mock 引擎产出 1 条问句 + 2 条陈述（各含中文）
+        await waitUntilCondition { coordinator.captions.filter(\.isFinal).count == 3 }
+        XCTAssertEqual(coordinator.visibleCaptions.count, 3)
+        XCTAssertTrue(coordinator.visibleCaptions.map(\.english).contains("Why does sleep matter for memory?"))
+
+        // 2. 问句 final 立即生成回答并流式完成
+        await waitUntilCondition {
+            coordinator.answers.count == 1 && coordinator.answers[0].status == .completed
+        }
+        let questionAnswer = coordinator.answers[0]
+        XCTAssertEqual(questionAnswer.kind, .question)
+        XCTAssertEqual(questionAnswer.mode, .general)
+        XCTAssertFalse(questionAnswer.chinese.isEmpty)
+        XCTAssertFalse(questionAnswer.english.isEmpty)
+        XCTAssertFalse(questionAnswer.chinese.contains("<use>"))
+        XCTAssertFalse(questionAnswer.english.contains("</en>"))
+        XCTAssertEqual(
+            AnswerPresentation.sourceLabel(mode: questionAnswer.mode, sourceTitles: questionAnswer.sourceTitles),
+            "AI 综合回答"
+        )
+
+        // 3. 2.2s 停顿后两条陈述聚合成一条 statement 回答
+        scheduler.advance(by: 2.2)
+        await waitUntilCondition {
+            coordinator.answers.count == 2 && coordinator.answers[1].status == .completed
+        }
+        let statementAnswer = coordinator.answers[1]
+        XCTAssertEqual(statementAnswer.kind, .statement)
+        XCTAssertEqual(statementAnswer.mode, .general)
+        XCTAssertFalse(statementAnswer.chinese.isEmpty)
+        XCTAssertFalse(statementAnswer.english.isEmpty)
+        XCTAssertEqual(coordinator.visibleAnswers.count, 2)
+        XCTAssertEqual(client.requests.count, 2)
+
+        await coordinator.stop()
+    }
+    #endif
+}

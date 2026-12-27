@@ -228,9 +228,12 @@ forbidden_audio = [
 ]
 found_audio = [symbol for symbol in forbidden_audio if re.search(rf"\b{re.escape(symbol)}\b", app_text)]
 check("silent audit: no audio playback/TTS/output symbols in app sources", not found_audio, repr(found_audio))
+network_files = [p.relative_to(ROOT).as_posix() for p in app_files if "URLSession" in read(p)]
 check(
-    "silent audit: no Speech/network framework used (AVFoundation capture allowed from M2)",
-    all(name not in app_text for name in ("import Speech", "URLSession", "URLSessionWebSocketTask")),
+    "silent audit: no Speech framework; URLSession only in LLMClient.swift (M3)",
+    all(name not in app_text for name in ("import Speech", "URLSessionWebSocketTask", "XunfeiTranslationEngine"))
+    and set(network_files) <= {"JingYi/AI/LLMClient.swift"},
+    repr(network_files),
 )
 av_import_files = [p.relative_to(ROOT).as_posix() for p in app_files if "import AVFoundation" in read(p)]
 check("AVFoundation import restricted to Audio capture files", all(path.startswith("JingYi/Audio/") for path in av_import_files), repr(av_import_files))

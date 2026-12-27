@@ -44,12 +44,14 @@ REQUIRED = [
     "JingYi/Engines/SpeechTranslationEngine.swift",
     "JingYi/Engines/MockTranslationEngine.swift",
     "JingYi/Engines/Xunfei/XunfeiWireModels.swift",
-    "JingYi/UI/Runtime/SubtitleStageModel.swift",
+    "JingYi/Session/AutoSessionCoordinator.swift",
+    "JingYi/UI/Runtime/LiveCaptionColumn.swift",
+    "JingYi/UI/Runtime/AIAnswerColumn.swift",
     "JingYi/UI/Runtime/SubtitleStageView.swift",
     "JingYi/App/RootView.swift",
     "JingYiTests/AudioCaptureTests.swift",
     "JingYiTests/MockTranslationEngineTests.swift",
-    "JingYiTests/SubtitleStageModelTests.swift",
+    "JingYiTests/AutoSessionCoordinatorTests.swift",
     "JingYiTests/XunfeiWireModelsTests.swift",
     "JingYiTests/Fixtures/prepared-content.sample.json",
     "JingYiTests/Fixtures/prepared-content.half-covered.sample.json",
@@ -222,9 +224,12 @@ forbidden_audio = [
 ]
 found_audio = [symbol for symbol in forbidden_audio if re.search(rf"\b{re.escape(symbol)}\b", app_text)]
 check("silent audit: no playback/TTS/output/recorder symbols in app sources", not found_audio, repr(found_audio))
+network_files = [p.relative_to(ROOT).as_posix() for p in app_files if "URLSession" in read(p)]
 check(
-    "silent audit: no Speech framework / no network code in M2 offline app sources",
-    all(token not in app_text for token in ("import Speech", "URLSession", "URLSessionWebSocketTask", "XunfeiTranslationEngine", "LLMClient")),
+    "silent audit: no Speech framework / no WebSocket or real Xunfei engine; URLSession only in LLMClient.swift (M3)",
+    all(token not in app_text for token in ("import Speech", "URLSessionWebSocketTask", "XunfeiTranslationEngine"))
+    and set(network_files) <= {"JingYi/AI/LLMClient.swift"},
+    repr(network_files),
 )
 
 av_import_files = [p.relative_to(ROOT).as_posix() for p in app_files if "import AVFoundation" in read(p)]
@@ -265,29 +270,37 @@ check("MockTranslationEngine strictly #if DEBUG gated", mock_file.lstrip().start
 check("mock script has question + 2 statements + Chinese + reconnect + fresh UUID", all(token in mock_file for token in ("Why does sleep matter for memory?", "为什么睡眠对记忆很重要？", "Sleep supports memory consolidation.", "During slow-wave sleep", "simulateReconnect", ".reconnecting(attempt: 1)", "UUID()", "waitForCompletion")))
 check("mock can be awaited in tests without real sleep", "sleep: @escaping @Sendable (TimeInterval) async -> Void" in mock_file)
 
-model_file = read(ROOT / "JingYi/UI/Runtime/SubtitleStageModel.swift")
-check("stage model is @MainActor @Observable", "@MainActor" in model_file and "@Observable" in model_file and "final class SubtitleStageModel" in model_file)
-check("stage model upsert + final immutability + recent 3 + demo flag", all(token in model_file for token in ("guard !captions[index].isFinal", "Array(captions.suffix(3))", "isDemo", "maxStoredCaptions = 50", '正在恢复字幕连接…', '正在聆听…')))
+model_file = read(ROOT / "JingYi/Session/AutoSessionCoordinator.swift")
+check("runtime coordinator is @MainActor @Observable", "@MainActor" in model_file and "@Observable" in model_file and "final class AutoSessionCoordinator" in model_file)
+check("coordinator upsert + final immutability + recent 3 + demo flag", all(token in model_file for token in ("guard !captions[index].isFinal", "Array(captions.suffix(3))", "isDemo", "maxStoredCaptions = 50", '正在恢复字幕连接…', '正在聆听…')))
 
 view_file = read(ROOT / "JingYi/UI/Runtime/SubtitleStageView.swift")
+caption_file = read(ROOT / "JingYi/UI/Runtime/LiveCaptionColumn.swift")
+answer_file = read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift")
 display_style_file = read(ROOT / "JingYi/UI/Display/DisplayStyle.swift")
 forbidden_ui = ["Button", "TextField", "SecureField", "NavigationStack", "TabView", "Slider(", "Stepper(", "Toggle(", "Link(", "Menu", "toolbar"]
-found_ui = [token for token in forbidden_ui if token in view_file]
-check("temporary stage has no interactive controls", not found_ui, repr(found_ui))
+found_ui = [token for token in forbidden_ui if any(token in text for text in (view_file, caption_file, answer_file))]
+check("runtime stage has no interactive controls", not found_ui, repr(found_ui))
 check(
-    "temporary stage uses shared DisplayStyle + demo label + hidden system UI",
+    "runtime stage uses shared DisplayStyle + demo label + hidden system UI",
     all(token in view_file for token in (
         'Text("演示模式")',
         ".statusBarHidden(true)",
         ".persistentSystemOverlays(.hidden)",
         "DisplayStyle.paper",
         "DisplayStyle.ink",
-        "DisplayStyle.font(for: .englishCaption, scale: scale)",
-        "DisplayStyle.font(for: .chineseCaption, scale: scale)",
         "DisplayStyle.font(for: .label, scale: scale)",
         "DisplayStyle.font(for: .status, scale: scale)",
         "displaySettings.fontScale",
+        "LiveCaptionColumn(",
+        "AIAnswerColumn(",
+    )) and all(token in caption_file for token in (
+        "DisplayStyle.font(for: .englishCaption, scale: scale)",
+        "DisplayStyle.font(for: .chineseCaption, scale: scale)",
         "DisplayStyle.olderCaptionOpacity",
+    )) and all(token in answer_file for token in (
+        "DisplayStyle.font(for: .chineseAnswer, scale: scale)",
+        "DisplayStyle.font(for: .englishAnswer, scale: scale)",
     )) and all(token in display_style_file for token in (
         "0xF6 / 255.0",
         "0x15 / 255.0",
@@ -300,10 +313,12 @@ root_file = read(ROOT / "JingYi/App/RootView.swift")
 check(
     "RootView shows Mock stage only in DEBUG; Release keeps placeholder",
     "#if DEBUG" in root_file
-    and "SubtitleStageView(model: demoStageModel, displaySettings: displaySettings)" in root_file
+    and "SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)" in root_file
     and "DisplaySettingsView(store: displaySettings)" in root_file
     and "-showDisplaySettings" in root_file
     and "MockTranslationEngine" in root_file
+    and "MockLLMClient()" in root_file
+    and "AutoSessionCoordinator(" in root_file
     and "isDemo: true" in root_file
     and "#else" in root_file
     and 'Text("静译")' in root_file,
@@ -329,7 +344,7 @@ REQUIRED_TESTS = {
         "testProducesQuestionAndTwoStatementsWithChinese", "testSimulatedReconnectEmitsReconnectingAndListeningAgain",
         "testNewSessionDoesNotReuseFinalCaptionIDs", "testFinishAndDisconnectEmitIdleAndAreIdempotent", "testPushIsNoOpForMock",
     ],
-    "JingYiTests/SubtitleStageModelTests.swift": [
+    "JingYiTests/AutoSessionCoordinatorTests.swift": [
         "testStartSubscribesToEventsAndStopDisconnects", "testCaptionUpsertAndFinalImmutability", "testVisibleCaptionsAreLastThree",
         "testStoredCaptionsAreBounded", "testRuntimeNoticeMapping", "testDiagnosticEventsAreNotShown", "testStartFailureSetsFailedNotice",
     ],
@@ -352,7 +367,7 @@ for rel, methods in REQUIRED_TESTS.items():
         if not re.search(rf"\bfunc\s+{re.escape(method)}\s*\(", text):
             missing_tests.append(f"{rel}: {method}")
 check("M2 required test methods exist", not missing_tests, repr(missing_tests))
-check("M2 test method count added", total_test_methods >= 250, f"count={total_test_methods}")
+check("M2 test method count added", total_test_methods >= 300, f"count={total_test_methods}")
 
 # ---------------------------------------------------------------- result
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed (Swift test methods discovered: {total_test_methods}, Swift files: {len(swift_files)})")

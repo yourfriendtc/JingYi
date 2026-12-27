@@ -202,9 +202,12 @@ forbidden_audio = [
 ]
 found_audio = [symbol for symbol in forbidden_audio if re.search(rf"\b{re.escape(symbol)}\b", app_text)]
 check("silent audit: no playback/TTS/output/recorder symbols in app sources", not found_audio, repr(found_audio))
+network_files = [p.relative_to(ROOT).as_posix() for p in app_files if "URLSession" in read(p)]
 check(
-    "no network / Speech code added by display feature",
-    all(token not in app_text for token in ("import Speech", "URLSession", "URLSessionWebSocketTask")),
+    "no Speech code; URLSession only in LLMClient.swift (M3)",
+    all(token not in app_text for token in ("import Speech", "URLSessionWebSocketTask"))
+    and set(network_files) <= {"JingYi/AI/LLMClient.swift"},
+    repr(network_files),
 )
 
 secret_hits = []
@@ -333,32 +336,55 @@ check(
 
 # ---------------------------------------------------------------- 7. SubtitleStageView assertions
 view_file = read(ROOT / "JingYi/UI/Runtime/SubtitleStageView.swift")
+caption_file = read(ROOT / "JingYi/UI/Runtime/LiveCaptionColumn.swift")
+answer_file = read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift")
 forbidden_ui = ["Button", "TextField", "SecureField", "NavigationStack", "TabView", "Slider(", "Stepper(", "Toggle(", "Link(", "Menu", "toolbar"]
-found_ui = [token for token in forbidden_ui if token in view_file]
-check("runtime stage has no interactive / font-size controls", not found_ui, repr(found_ui))
+found_ui = [token for token in forbidden_ui if any(token in text for text in (view_file, caption_file, answer_file))]
+check("runtime stage/columns have no interactive / font-size controls", not found_ui, repr(found_ui))
 check(
-    "runtime stage reads shared fontScale and uses DisplayStyle fonts",
-    "let displaySettings: DisplaySettingsStore" in view_file
+    "runtime stage reads shared fontScale and passes it to caption/answer columns",
+    "let coordinator: AutoSessionCoordinator" in view_file
+    and "let displaySettings: DisplaySettingsStore" in view_file
     and "let scale = displaySettings.fontScale" in view_file
+    and "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale)" in view_file
+    and "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale)" in view_file
     and all(token in view_file for token in (
         "DisplayStyle.paper",
         "DisplayStyle.ink",
-        "DisplayStyle.font(for: .englishCaption, scale: scale)",
-        "DisplayStyle.font(for: .chineseCaption, scale: scale)",
         "DisplayStyle.font(for: .label, scale: scale)",
         "DisplayStyle.font(for: .status, scale: scale)",
+    ))
+    and all(token in caption_file for token in (
+        "let scale: Double",
+        "DisplayStyle.font(for: .englishCaption, scale: scale)",
+        "DisplayStyle.font(for: .chineseCaption, scale: scale)",
         "DisplayStyle.olderCaptionOpacity",
+    ))
+    and all(token in answer_file for token in (
+        "let scale: Double",
+        "DisplayStyle.font(for: .chineseAnswer, scale: scale)",
+        "DisplayStyle.font(for: .englishAnswer, scale: scale)",
+        "DisplayStyle.font(for: .label, scale: scale)",
+        "DisplayStyle.font(for: .status, scale: scale)",
+        "AnswerPresentation.sourceLabel",
+        "AnswerPresentation.pausedSuffix",
     )),
 )
 check(
-    "runtime stage has no hardcoded 30/32 sizes and keeps wrap / no truncation / auto-scroll",
-    "size: 30" not in view_file
-    and "size: 32" not in view_file
+    "runtime stage/columns have no hardcoded 30/32/26/25 sizes and keep wrap / no truncation / auto-scroll",
+    all(token not in text for text in (view_file, caption_file, answer_file) for token in ("size: 30", "size: 32", "size: 26", "size: 25"))
     and "lineLimit" not in view_file
-    and ".scrollDisabled(true)" in view_file
-    and ".onChange(of: displaySettings.fontScale)" in view_file
-    and view_file.count("fixedSize(horizontal: false, vertical: true)") >= 3
-    and 'proxy.scrollTo("caption-bottom-anchor", anchor: .bottom)' in view_file,
+    and "lineLimit" not in caption_file
+    and answer_file.count("lineLimit") == 1
+    and ".lineLimit(1)" in answer_file
+    and ".scrollDisabled(true)" in caption_file
+    and ".scrollDisabled(true)" in answer_file
+    and ".onChange(of: scale)" in caption_file
+    and ".onChange(of: scale)" in answer_file
+    and caption_file.count("fixedSize(horizontal: false, vertical: true)") >= 3
+    and answer_file.count("fixedSize(horizontal: false, vertical: true)") >= 4
+    and 'proxy.scrollTo("caption-bottom-anchor", anchor: .bottom)' in caption_file
+    and 'proxy.scrollTo("answer-bottom-anchor", anchor: .bottom)' in answer_file,
 )
 
 # ---------------------------------------------------------------- 8. RootView assertions
@@ -368,7 +394,9 @@ check(
     "@State private var displaySettings = DisplaySettingsStore()" in root_file
     and 'ProcessInfo.processInfo.arguments.contains("-showDisplaySettings")' in root_file
     and "DisplaySettingsView(store: displaySettings)" in root_file
-    and "SubtitleStageView(model: demoStageModel, displaySettings: displaySettings)" in root_file
+    and "SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)" in root_file
+    and "AutoSessionCoordinator(" in root_file
+    and "MockLLMClient()" in root_file
     and "#if DEBUG" in root_file
     and "#else" in root_file
     and 'Text("静译")' in root_file,

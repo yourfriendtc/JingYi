@@ -44,15 +44,15 @@ M3 复用契约：`AIAnswerColumn` 必须读取同一个 `DisplaySettingsStore.f
 
 - 状态文档更新（README + M1/M2 summary）与显示设置功能一起提交并推送一次到 `main`（commit `8b0813f`）；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`。
 - **`8b0813f` 首次 Codemagic 构建实际结果（用户提供日志，2026-12-27）**：环境为 Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器（UDID `6799AEA1-…`）；App target 编译通过（日志仅 4 个 error、1 个无关 destination warning）；`JingYiTests` 编译失败，4 处错误均为 `DisplaySettingsTests.swift:124/144/160/171: error: missing argument label 'suiteName:' in call`——私有辅助函数 `cleanUp(_ defaults: UserDefaults, suiteName: String)` 第二参数带标签，但 4 处调用写成 `cleanUp(defaults, suiteName)`；测试未运行，日志 `** TEST FAILED **`、`Step 4 script 'Run unit tests' exited with status code 65`。
-- **修复**：把辅助函数改为 `private func cleanUp(_ defaults: UserDefaults, _ suiteName: String)`，调用点不变；`verify_static.py` 增加 1 项防回归断言（签名必须为无标签第二参数且调用为 `cleanUp(defaults, suiteName)`），静态校验 28/34/57/22/50 全部通过。
-- **修复后的 Codemagic 新构建实际结果：待验证**（尚未获得修复提交的新构建日志；未获得前不声称 `TEST SUCCEEDED`）。需在 Codemagic 的 `iOS Simulator Build and Test` 新构建中确认：构建通过、全部 268 个测试通过、日志 `TEST SUCCEEDED`。
+- **修复**：把辅助函数改为 `private func cleanUp(_ defaults: UserDefaults, _ suiteName: String)`，调用点不变；`verify_static.py` 增加 1 项防回归断言（签名必须为无标签第二参数且调用为 `cleanUp(defaults, suiteName)`），静态校验 28/34/57/22/50 全部通过。修复提交 `fb41bfc` 已推送。
+- **修复后 Codemagic 新构建实际结果（用户提供日志片段，2026-12-27 15:44:44）**：日志尾部显示 `** TEST SUCCEEDED **`，测试会话 34.122 秒完成（`Testing started completed`）。粘贴片段只包含尾部结果行，未包含 `Executed … tests` 计数行，因此测试计数（静态发现 268 个测试方法）未在日志中直接看到。
 
 ## 5. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Codemagic 新构建（修复 `cleanUp` 参数标签后，预期 268 测试） | **待验证**（`8b0813f` 首次构建 `TEST FAILED` 于测试 target 编译；等待修复提交的实际日志） |
-| Xcode 16.4 编译新增 SwiftUI / Observation 代码（`Slider` 绑定、`LazyVGrid`、`onChange(of:)`、`@Observable` store、`CGFloat` 转换） | **App target 已在 `8b0813f` 构建中编译通过（0 错误 0 警告）**；测试 target 待新构建验证 |
+| Codemagic 新构建（`fb41bfc`，显示设置改动） | **已通过：日志 `** TEST SUCCEEDED **`**（粘贴片段未含 `Executed` 计数行，268 为静态发现数） |
+| Xcode 16.4 编译新增 SwiftUI / Observation 代码（`Slider` 绑定、`LazyVGrid`、`onChange(of:)`、`@Observable` store、`CGFloat` 转换） | **已通过**（App target 在 `8b0813f` 构建中 0 错误 0 警告；`fb41bfc` 新构建 `TEST SUCCEEDED`） |
 | 设置页「显示设置」模拟器视觉与交互（四类预览实时变化、换行、四档按钮、恢复标准） | **待验证**（未做模拟器人工验收） |
 | 舞台在 0.80–1.60 放大后的实际布局、自动换行、自动滚底、无截断 | **待验证**（仅静态校验与纯逻辑测试） |
 | 真机音频采集（麦克风权限、AVAudioConverter、中断/路由/切后台） | **待验证**（保持） |

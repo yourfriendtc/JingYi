@@ -4,7 +4,7 @@
 
 完整产品/架构/接入/知识库/提示词/验收规格位于 [`JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/`](JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/README.md)（v1.2 为当前唯一有效版本；v1.1 已废弃，不再采用）。
 
-## 当前状态（M0 / M1 与 M2 离线阶段已完成真实编译与全量单测；M2 真机音频与真实讯飞接口待验证）
+## 当前状态（M0 / M1 与 M2 离线阶段、字幕文字大小显示设置已完成真实编译与全量单测；M2 真机音频与真实讯飞接口待验证）
 
 - **M0 已完成**：规格文档阅读（v1.2）与摘要、风险清单、M0→M6 计划；Xcode 工程骨架（`JingYi` App target + `JingYiTests` 测试 target）；占位源码；资源与隐私清单；静态校验脚本。
 - **M1 已完成真实编译与全量单测**：Domain 模型；`QuestionDetector`；`ParagraphAggregator`（可注入调度器）；`AnswerTagParser`（含来源校验/降级）；`SSEDecoder`；`LLMURLNormalizer`；`XunfeiAuth`；`XunfeiResultAssembler`（合成 fixture）；`KnowledgePackV1`/`KnowledgeChunker`/`KnowledgeImporter`/`KnowledgeID`；`AnswerPromptBuilder`。
@@ -22,13 +22,14 @@
   - 环境：**Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器**；提交 **`0f8c40e`**；
   - 结果：**254 个测试全部通过（254/254），日志 `TEST SUCCEEDED`**；因此 **M0、M1 与 M2 离线阶段均已完成真实编译与全量单测**。
   - 此前排障记录：`df37309` 曾 `BUILD FAILED` 于 `MockTranslationEngine.swift` → `5335a07` 修复后构建通过、XCTest 实跑 252 个中 3 个失败（`SSEDecoder` CRLF 字素簇、`testSingleDeltaAndDone` 缺终止空行、`XunfeiResultAssembler` 收到 `ls` 立刻关闭句 key 丢弃同帧译文 final）→ `0f8c40e` 修复并补充 2 个测试（254）。
-- **字幕文字大小（显示设置）已实现（首次 Codemagic 构建暴露 1 处测试代码编译错误，已修复，待新构建确认）**：
+- **字幕文字大小（显示设置）已实现并通过 Codemagic 真实构建与全量单测（待人工视觉验收）**：
   - 共享样式 `DisplayStyle`：英文原文 30pt / 中文翻译 32pt / 中文回答 26pt / English answer 25pt；标签/状态基准 15pt 且 `max(15, 15 × scale)` 永不低于 15pt；暖纸白/墨绿与旧字幕透明度集中管理；M3 `AIAnswerColumn` 复用同一 scale；
   - 持久化 `DisplaySettingsStore`：`UserDefaults` key `display.fontScale`（默认 1.0，范围 0.80–1.60，步进 0.05）；旧配置缺字段/非数字默认 1.0，读取 clamp，写入先 clamp 再持久化；`@Observable` 修改立即影响舞台；
   - 设置页 `DisplaySettingsView`「显示设置」：百分比显示、Slider、快捷键位 紧凑 0.85 / 标准 1.0 / 大 1.25 / 特大 1.5、恢复标准字号、四类文字实时预览；**运行态舞台不出现任何字号控件**；DEBUG 可用启动参数 `-showDisplaySettings` 进入（M5 再接入设置首页/隐藏手势）；
   - `SubtitleStageView` 接入共享 scale：放大后自动换行不截断、字号变化时继续自动滚到底部；
   - 新增 14 个测试（全仓 268）；5 个静态校验脚本全部通过（28/34/57/22/50）。
-  - 首次 Codemagic 构建（`8b0813f`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）实际日志：App target 编译通过、0 错误；`JingYiTests` 编译失败于 `DisplaySettingsTests.swift:124/144/160/171` `error: missing argument label 'suiteName:' in call`（私有辅助函数 `cleanUp(_ defaults:suiteName:)` 定义带标签但 4 处调用未写标签），测试未运行（`TEST FAILED`）。已把辅助函数改为 `cleanUp(_ defaults: UserDefaults, _ suiteName: String)` 并在静态校验中加 1 项防回归断言；**修复后的 Codemagic 新构建结果待验证**；M3 未开始，真机音频与真实讯飞接口仍为「待验证」。
+  - 首次 Codemagic 构建（`8b0813f`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）实际日志：App target 编译通过、0 错误；`JingYiTests` 编译失败于 `DisplaySettingsTests.swift:124/144/160/171` `error: missing argument label 'suiteName:' in call`（私有辅助函数 `cleanUp(_ defaults:suiteName:)` 定义带标签但 4 处调用未写标签），测试未运行（`TEST FAILED`）。已把辅助函数改为 `cleanUp(_ defaults: UserDefaults, _ suiteName: String)` 并在静态校验中加 1 项防回归断言（commit `fb41bfc`）。
+  - 修复后 Codemagic 新构建（`fb41bfc`，2026-12-27 15:44:44，用户提供的日志片段）：**`** TEST SUCCEEDED **`**（构建与测试运行完成）。粘贴片段只含尾部结果行，未包含 `Executed … tests` 计数行，因此测试计数（静态发现 268）未在日志中直接看到。M3 未开始，真机音频与真实讯飞接口仍为「待验证」。
 - **仍待验证（保持）**：真机/模拟器实际音频采集（麦克风权限、`AVAudioConverter` 重采样、中断/路由/后台挂起恢复）；真实讯飞同声传译接口（endpoint/参数/响应字段/`sentenceKey` 映射/脱敏 fixture）；临时字幕舞台与设置页的模拟器人工视觉验收；GitHub Actions 为外部 runner 容量问题，最终验收以 Codemagic 实际结果为准。
 - **未开始**：M2 真实讯飞 adapter/连接与真实验证；M3–M6（DeepSeek、检索、设置向导、真机验收等）。
 
@@ -43,9 +44,9 @@
 | M2 离线静态校验（AudioChunk/PCM16Chunker/AudioCaptureService 采集-only/Mock `#if DEBUG`/临时舞台无控件+演示模式/Wire 骨架配置集中+tts 忽略） | 已验证（Windows 上运行 M2 `verify_static.py`，34 项全部通过；全仓 268 个测试方法） | 见 `.comate/specs/jingyi-m2-offline-stage/`；**M2 离线真实编译与全量单测已通过**（见下行） |
 | 字幕文字大小 / 显示设置静态校验（`DisplayStyle` 共享样式、`display.fontScale` 持久化、设置页控件与实时预览、舞台无字号控件/自动换行/滚底、DEBUG 入口） | 已验证（Windows 上运行 `jingyi-display-font-scale/verify_static.py`，28 项全部通过；全仓 268 个测试方法） | 见 `.comate/specs/jingyi-display-font-scale/`；**非编译/运行结果** |
 | M0/M1/M2 源码审计（允许 AVFoundation 仅用于采集；禁止播放/TTS/输出节点/录音文件、Speech、网络、密钥） | 已验证（静态字符串检查） | 每轮继续执行 |
-| 真实构建与全量单测（Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器） | **0f8c40e 通过：254/254，日志 `TEST SUCCEEDED`**；显示设置改动 `8b0813f` 首次构建在测试 target 编译失败（4 处缺少参数标签），已修复，**新构建结果待验证** | M0、M1、M2 离线阶段已完成真实编译与全量单测；显示设置修复提交已推送，等待 Codemagic 实际日志 |
-| Xcode 16+ 打开工程 / `xcodebuild build` | 已在 Codemagic（Xcode 16.4）实际通过（0f8c40e）；显示设置改动 App target 在 `8b0813f` 构建中已编译通过（0 错误 0 警告），测试 target 修复待新构建确认 | 本机 Mac 打开工程仍未直接验证 |
-| `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 + 修复轮 2 + 显示设置 14 = 268） | **0f8c40e 时 254/254 已通过；显示设置 14 个测试尚未在 Codemagic 实际运行（首次构建编译失败，修复待新构建验证）** | 2026-12-27 Codemagic 实际运行 |
+| 真实构建与全量单测（Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器） | **`0f8c40e` 通过：254/254，日志 `TEST SUCCEEDED`；显示设置 `fb41bfc` 新构建日志 `** TEST SUCCEEDED **`**（粘贴片段未含 `Executed` 计数行） | M0、M1、M2 离线阶段与显示设置均已完成真实编译与测试；`8b0813f` 首次构建因测试辅助函数缺参数标签编译失败，`fb41bfc` 修复后通过 |
+| Xcode 16+ 打开工程 / `xcodebuild build` | 已在 Codemagic（Xcode 16.4）实际通过（0f8c40e、fb41bfc） | 本机 Mac 打开工程仍未直接验证 |
+| `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 + 修复轮 2 + 显示设置 14 = 268） | **0f8c40e 时 254/254 已通过；显示设置 14 个测试在 `fb41bfc` 新构建中随 `TEST SUCCEEDED` 通过（计数行未在粘贴片段中显示，静态发现 268 个测试方法）** | 2026-12-27 Codemagic 实际运行 |
 | 讯飞同声传译 英文→中文真实接口 / 真实脱敏 fixture | **待验证（需 Mac + 凭证 + 控制台文档）** | M1 仅签名/URL/assembler 合成测试；M2 仅 `XunfeiWireModels` 骨架与合成 fixture，未接真实接口 |
 | 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机运行）** | 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过；未在真机/模拟器实际运行音频采集 |
 | 临时字幕舞台（Mock 演示布局/自动滚动/演示模式标识） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`SubtitleStageModel` 单元测试已通过；未在模拟器做人工视觉验收 |
@@ -193,7 +194,7 @@ xcodebuild -project JingYi.xcodeproj -scheme JingYi \
 
 - 第 1 步列出 targets：`JingYi`、`JingYiTests` 和 scheme `JingYi`；
 - 第 2 步 `BUILD SUCCEEDED`（Codemagic Xcode 16.4 实测通过）；
-- 第 3 步 `TEST SUCCEEDED`：commit `0f8c40e` 实测全部 254 个测试通过（M0 3 + M1 218 + M2 离线 31 + 修复轮 2）；显示设置功能新增 14 个测试后全仓 268 个，`8b0813f` 首次构建在测试 target 编译失败（`DisplaySettingsTests.swift` 4 处缺少参数标签），已修复，Codemagic 新构建结果待验证；
+- 第 3 步 `TEST SUCCEEDED`：commit `0f8c40e` 实测全部 254 个测试通过（M0 3 + M1 218 + M2 离线 31 + 修复轮 2）；显示设置功能新增 14 个测试后全仓 268 个，`8b0813f` 首次构建在测试 target 编译失败（`DisplaySettingsTests.swift` 4 处缺少参数标签），`fb41bfc` 修复后 Codemagic 新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）；
 - 在 Xcode 中运行 App（iPad 模拟器，Debug）：默认显示临时字幕舞台（暖纸白/墨绿，Mock 自动播放问句 + 两条陈述，左上角「演示模式」）；在 Scheme → Run → Arguments 添加 `-showDisplaySettings`（或 `xcrun simctl launch booted com.jingyi.ipad -showDisplaySettings`）可直接打开设置页「显示设置」，调整 0.80–1.60 字号并查看四类文字实时预览；Release 构建仍显示占位「静译」画面（Mock 仅在 DEBUG 编译）。临时舞台/设置页的视觉效果、音频采集与真实引擎均未做人工验收。
 
 也可以直接 `open JingYi.xcodeproj`，选择任一 iPad 模拟器后 Cmd+R / Cmd+U。
@@ -237,7 +238,7 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 4. **若控制台无「同声传译」仅有实时转写 + 翻译**：属接入变更，需停下与需求方确认，不私自改成 DeepSeek 翻译 partial。
 5. **统一 context 规则**：按用户 2026-12-27 返工指令，总 context 最多 4 条且包含 pending（覆盖 v1.2 docs/02 §5.4 与 docs/05 §3.4 的「4 条更早 final + pending」旧表述）；未修改规格原文，详见 `.comate/specs/jingyi-m1-rework/doc.md`。
 6. **M2 离线已完成真实编译与全量单测；真机/真实接口待验证**：`AudioCaptureService`/`MicrophonePermission` 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过，但未经真机运行（`AVAudioApplication` 权限、`.playAndRecord` 路由、inputFormat、`AVAudioConverter` 重采样、tap 拷贝、中断/路由/mediaServicesReset、后台挂起恢复均待验证）；`MockTranslationEngine` 与临时舞台单元测试已通过，但未在模拟器做人工视觉验收；`XunfeiWireModels` 的请求参数（`en_us`/`mandarin`/`ist_ed_open`/`from=en,to=cn`/`tts` 是否必传）与响应 JSON 结构、`sentenceKey` 的 `sn`/`seq` 假设全部**待真实控制台文档 + 真实脱敏 fixture 验证**，本轮未接真实讯飞接口。
-7. **字幕文字大小（显示设置）待 Codemagic 新构建确认**：`DisplayStyle`/`DisplaySettingsStore`/`DisplaySettingsView` 与舞台接入已完成，14 个新测试（全仓 268）与 5 个静态校验脚本通过（28/34/57/22/50）。`8b0813f` 首次 Codemagic 构建（Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）中 App target 编译通过（0 错误 0 警告），`JingYiTests` 因 `DisplaySettingsTests.swift` 4 处 `cleanUp(defaults, suiteName)` 缺少参数标签编译失败（`TEST FAILED`，测试未运行）；已修复辅助函数签名并加静态防回归断言，**修复后的 Codemagic 新构建结果待验证**；设置页与舞台在 0.80–1.60 下的实际视觉/自动换行/滚底未做人工验收；当前 DEBUG 通过启动参数 `-showDisplaySettings` 进入设置页，M5 再接入设置首页与隐藏手势。
+7. **字幕文字大小（显示设置）已通过真实构建与全量单测，人工视觉验收待做**：`DisplayStyle`/`DisplaySettingsStore`/`DisplaySettingsView` 与舞台接入已完成，14 个新测试（全仓 268）与 5 个静态校验脚本通过（28/34/57/22/50）。`8b0813f` 首次 Codemagic 构建（Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）中 App target 编译通过（0 错误 0 警告），`JingYiTests` 因 `DisplaySettingsTests.swift` 4 处 `cleanUp(defaults, suiteName)` 缺少参数标签编译失败（`TEST FAILED`，测试未运行）；修复为无标签第二参数并加静态防回归断言后（commit `fb41bfc`），新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行，静态发现 268 个测试方法）。设置页与舞台在 0.80–1.60 下的实际视觉/自动换行/滚底仍未做人工验收；当前 DEBUG 通过启动参数 `-showDisplaySettings` 进入设置页，M5 再接入设置首页与隐藏手势。
 
 ## 规格已确认决策（v1.2 README §9）
 

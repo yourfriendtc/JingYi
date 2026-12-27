@@ -41,6 +41,6 @@
     - 8.1: README 补充「字幕文字大小」功能与设置页启动参数、文件树、测试总数（预期 268）、静态校验项、验证矩阵；修正 UserDefaults 已实际使用（CA92.1）
     - 8.2: 编写 `.comate/specs/jingyi-display-font-scale/summary.md`，如实记录修改文件、静态校验结果、Codemagic 状态与未验证项（真机音频/真实讯飞/人工视觉验收保持待验证，M3 未开始）
 
-- [ ] Task 9: 提交推送并确认 Codemagic 新构建结果
+- [✓] Task 9: 提交推送并确认 Codemagic 新构建结果
     - 9.1: 提交本次状态文档更新 + 功能实现，推送一次到 `main`；不修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`
-    - 9.2: 获取 Codemagic 新构建实际日志，确认 `TEST SUCCEEDED` 且全部测试通过（预期 268）；未获得日志前在 summary/README 明确标注「Codemagic 新构建结果待验证」，获得后写入实际结果（`8b0813f` 首次构建：App target 编译通过，测试 target 因 `DisplaySettingsTests.swift` 4 处 `cleanUp(defaults, suiteName)` 缺少参数标签编译失败；已改为无标签第二参数并加静态防回归断言，等待修复提交的新构建日志）
+    - 9.2: 获取 Codemagic 新构建实际日志，确认 `TEST SUCCEEDED` 且全部测试通过（预期 268）；未获得日志前在 summary/README 明确标注「Codemagic 新构建结果待验证」，获得后写入实际结果（`8b0813f` 首次构建：App target 编译通过，测试 target 因 `DisplaySettingsTests.swift` 4 处 `cleanUp(defaults, suiteName)` 缺少参数标签编译失败；`fb41bfc` 修复并加静态防回归断言后，新构建日志 `** TEST SUCCEEDED **`，粘贴片段未含 `Executed` 计数行）

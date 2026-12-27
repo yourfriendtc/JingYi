@@ -25,4 +25,4 @@
 - [ ] Task 6: 运行全部静态校验、提交推送并等待 Codemagic 新构建结果
     - 6.1: 运行 M3/M2/display/rework/M1/M0 六个静态校验脚本，确认 0 失败并记录通过数与测试方法总数（预期 325）
     - 6.2: 提交本次改动并推送一次到 `main`；不修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，不轮询
-    - 6.3: 获取用户提供的 Codemagic 新构建日志，确认构建通过、全部测试通过并出现 `TEST SUCCEEDED` 与 `Executed` 计数，把实际结果写入 README/summary；未获得前保持「Codemagic 新构建结果待验证」，若日志暴露失败则修复后重跑静态校验并再推送一次
+    - 6.3: 获取用户提供的 Codemagic 新构建日志，确认构建通过、全部测试通过并出现 `TEST SUCCEEDED` 与 `Executed` 计数，把实际结果写入 README/summary；未获得前保持「Codemagic 新构建结果待验证」，若日志暴露失败则修复后重跑静态校验并再推送一次（`b3681d8` 首次构建：App target 编译通过，`MockLLMClientTests.swift:150/171` 因 `for await` 未写 `try await` 编译失败；已修复并加 M3 静态防回归断言，M3 33 项；等待新构建日志）

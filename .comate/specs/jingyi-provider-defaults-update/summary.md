@@ -31,7 +31,7 @@
 
 | 命令 | 结果 |
 |---|---|
-| `python .comate/specs/jingyi-m3-offline-pipeline/verify_static.py` | **32 passed, 0 failed**；325 个测试方法、64 个 Swift 文件 |
+| `python .comate/specs/jingyi-m3-offline-pipeline/verify_static.py` | **33 passed, 0 failed**；325 个测试方法、64 个 Swift 文件 |
 | `python .comate/specs/jingyi-m2-offline-stage/verify_static.py` | **34 passed, 0 failed** |
 | `python .comate/specs/jingyi-display-font-scale/verify_static.py` | **28 passed, 0 failed** |
 | `python .comate/specs/jingyi-m1-rework/verify_static.py` | **57 passed, 0 failed** |
@@ -42,15 +42,17 @@
 
 ## 4. 提交与 Codemagic 验证状态
 
-- 本次改动与文档一起提交并推送一次到 `main`；未修改 workflow / `codemagic.yaml`，未轮询。
-- **Codemagic 新构建实际结果：待验证**（本次提交与 M3 改动将一起进入用户手动触发的新构建；尚未获得日志，不声称 `TEST SUCCEEDED`）。
+- 本次改动与文档一起提交并推送一次到 `main`（`b3681d8`，与 M3 `78b27e6` 一起）；未修改 workflow / `codemagic.yaml`，未轮询。
+- **`b3681d8` 首次 Codemagic 构建实际结果（用户提供日志，2026-12-27 16:18 UTC）**：App target 编译通过（包含本次 `deepseek-flash` 常量改动）；`JingYiTests` 仅 `MockLLMClientTests.swift:150/171` 因 `for await` 遍历 `AsyncThrowingStream` 未写 `try await`、测试函数未标 `throws` 编译失败（`TEST FAILED`，测试未运行）；本次服务商配置改动本身无编译错误。
+- **修复**：`testMockOutputFlowsThroughAnswerTagParser` 改为 `async throws` + 两处 `for try await`，M3 静态校验增加防回归断言（M3 33 项），6 个脚本全部通过。
+- **修复后的 Codemagic 新构建实际结果：待验证**（尚未获得日志，不声称 `TEST SUCCEEDED`）。
 
 ## 5. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Codemagic 新构建（含 M3 与本次默认模型改动，预期 325 测试） | **待验证**（等待用户提供的实际日志与 `Executed` 计数） |
-| Xcode 16.4 编译本次改动（常量/注释/测试字符串） | **待 Codemagic 验证**（本机 Windows 无 Swift 编译器；改动仅常量、注释与测试断言） |
+| Codemagic 新构建（修复 `MockLLMClientTests` 后，含 M3 与本次默认模型改动，预期 325 测试） | **待验证**（等待用户提供的实际日志与 `Executed` 计数） |
+| Xcode 16.4 编译本次改动（常量/注释/测试字符串） | **App target 已在 `b3681d8` 构建中编译通过**；测试 target 修复后待新构建验证 |
 | 真实 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`）流式接口与测试连接 | **待验证**（无真实 Key；官方模型名以用户提供文档为准，实际可用性待真实请求确认） |
 | 真实讯飞同声传译 V2.0（endpoint/鉴权/serviceId/参数/响应字段/`sentenceKey` 映射） | **待验证**（真实 adapter 未实现；必须先依据控制台 V2.0 文档，禁止照抄 V1 占位） |
 | 真机音频采集、双栏舞台/回答列/设置页人工视觉验收 | **待验证**（保持） |

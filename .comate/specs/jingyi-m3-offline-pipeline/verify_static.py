@@ -685,6 +685,15 @@ check(
     and "https://api.deepseek.com/" in llm_tests_file,
 )
 
+mock_tests_file = read(ROOT / "JingYiTests/MockLLMClientTests.swift")
+check(
+    "MockLLMClient parser test awaits throwing streams with try (Codemagic b3681d8 compile fix)",
+    "func testMockOutputFlowsThroughAnswerTagParser() async throws" in mock_tests_file
+    and "for try await chunk in preparedClient.stream(messages: preparedMessages)" in mock_tests_file
+    and "for try await chunk in generalClient.stream(messages: generalMessages)" in mock_tests_file
+    and "for await chunk in" not in mock_tests_file,
+)
+
 # ---------------------------------------------------------------- result
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed (Swift test methods discovered: {total_test_methods}, Swift files: {len(swift_files)})")
 if FAIL:

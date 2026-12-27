@@ -136,7 +136,7 @@ final class MockLLMClientTests: XCTestCase {
         XCTAssertEqual(MockLLMClient.chunked("你好世界", size: 2), ["你好", "世界"])
     }
 
-    func testMockOutputFlowsThroughAnswerTagParser() async {
+    func testMockOutputFlowsThroughAnswerTagParser() async throws {
         // prepared
         let preparedMessages = makeMessages(
             kind: .question,
@@ -147,7 +147,7 @@ final class MockLLMClientTests: XCTestCase {
         let preparedClient = MockLLMClient(chunkSize: 2, chunkDelay: 0, sleep: { _ in })
         var preparedParser = AnswerTagParser()
         var lastPrepared = ParsedAnswer()
-        for await chunk in preparedClient.stream(messages: preparedMessages) {
+        for try await chunk in preparedClient.stream(messages: preparedMessages) {
             lastPrepared = preparedParser.ingest(chunk)
         }
         let preparedFinal = preparedParser.finish(validSourceIDs: ["P1"], titles: ["P1": "细胞分裂"])
@@ -168,7 +168,7 @@ final class MockLLMClientTests: XCTestCase {
         )
         let generalClient = MockLLMClient(chunkSize: 4, chunkDelay: 0, sleep: { _ in })
         var generalParser = AnswerTagParser()
-        for await chunk in generalClient.stream(messages: generalMessages) {
+        for try await chunk in generalClient.stream(messages: generalMessages) {
             _ = generalParser.ingest(chunk)
         }
         let generalFinal = generalParser.finish(validSourceIDs: [], titles: [:])

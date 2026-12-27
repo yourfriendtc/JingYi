@@ -46,7 +46,7 @@
 
 | 命令 | 结果 |
 |---|---|
-| `python .comate/specs/jingyi-m3-offline-pipeline/verify_static.py` | **32 passed, 0 failed**；325 个测试方法、64 个 Swift 文件；退出码 0 |
+| `python .comate/specs/jingyi-m3-offline-pipeline/verify_static.py` | **33 passed, 0 failed**；325 个测试方法、64 个 Swift 文件；退出码 0 |
 | `python .comate/specs/jingyi-m2-offline-stage/verify_static.py` | **34 passed, 0 failed**；退出码 0 |
 | `python .comate/specs/jingyi-display-font-scale/verify_static.py` | **28 passed, 0 failed**；退出码 0 |
 | `python .comate/specs/jingyi-m1-rework/verify_static.py` | **57 passed, 0 failed**；退出码 0 |
@@ -64,15 +64,17 @@
 
 ## 5. 提交与 Codemagic 验证状态
 
-- 状态文档与 M3 实现一起提交并推送一次到 `main`（commit 见下）；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，未轮询。
-- **Codemagic 新构建实际结果：待验证**（尚未获得本次提交的实际日志；未获得前不声称 M3 已通过真实构建/测试）。需在 Codemagic 的 `iOS Simulator Build and Test` 新构建中确认：构建通过、全部测试通过（静态发现 325）、日志 `TEST SUCCEEDED` 与 `Executed` 计数。
+- 状态文档与 M3 实现一起提交并推送一次到 `main`（`78b27e6`）；随后服务商默认配置更新提交 `b3681d8` 也已推送（`main == origin/main`）；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，未轮询。
+- **`b3681d8`（含 M3）首次 Codemagic 构建实际结果（用户提供日志，2026-12-27 16:18 UTC / 2026-12-28 北京时间）**：环境为 Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器；App target 编译通过；`JingYiTests` 仅 `MockLLMClientTests.swift:150/171` 报 `error: call can throw, but the error is not handled`（`for await` 遍历 `AsyncThrowingStream<String, Error>` 未写 `try await`，测试函数 `testMockOutputFlowsThroughAnswerTagParser` 未标 `throws`），测试未运行，日志 `** TEST FAILED **`、`Step 4 script 'Run unit tests' exited with status code 65`。
+- **修复**：测试函数改为 `async throws`，两处循环改为 `for try await chunk in ...`；`verify_static.py` 增加 1 项防回归断言（要求 `async throws` + `for try await` 且不存在 `for await chunk in`），M3 静态校验 33/34/28/57/22/50 全部通过。
+- **修复后的 Codemagic 新构建实际结果：待验证**（尚未获得修复提交的新构建日志；未获得前不声称 `TEST SUCCEEDED`）。需在 Codemagic 的 `iOS Simulator Build and Test` 新构建中确认：构建通过、全部测试通过（静态发现 325）、日志 `TEST SUCCEEDED` 与 `Executed` 计数。
 
 ## 6. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Codemagic 新构建（M3 改动，预期 325 测试） | **待验证**（等待实际日志） |
-| Xcode 16.4 编译 M3 新增 Swift 代码（`URLSession.bytes(for:)`/`bytes.lines`、`@Observable` pipeline/coordinator、`AsyncGate`/`FakeLLMClient`、`URLProtocol` 桩测试、SwiftUI 双栏 `GeometryReader` 布局） | **待 Codemagic 验证**（本机 Windows 无 Swift 编译器） |
+| Codemagic 新构建（修复 `MockLLMClientTests` 的 `for try await` 后，预期 325 测试） | **待验证**（`b3681d8` 首次构建 `TEST FAILED` 于测试 target 编译；等待修复提交的实际日志） |
+| Xcode 16.4 编译 M3 新增 Swift 代码（`URLSession.bytes(for:)`/`bytes.lines`、`@Observable` pipeline/coordinator、`AsyncGate`/`FakeLLMClient`、`URLProtocol` 桩测试、SwiftUI 双栏 `GeometryReader` 布局） | **App target 已在 `b3681d8` 构建中编译通过；其他测试文件编译通过，`MockLLMClientTests` 修复后待新构建验证** |
 | 真实 DeepSeek（或 OpenAI 兼容服务）流式接口、测试连接、401/402/429 真实行为 | **待验证**（无真实 Key；本轮只用 `URLProtocol` 桩测试真实客户端） |
 | 真实备课检索与 `prepared`/`mixed` 来源标题映射（M3 `candidatesProvider` 默认为空，所有回答为 `AI 综合回答`） | M4 实现后验证（当前仅 Mock/单元测试覆盖三种标签） |
 | 双栏舞台、回答列（来源标签/`（已暂停）`/错误行/字号缩放/自动换行/滚底）、设置页的模拟器人工视觉验收 | **待验证**（未做人工验收） |

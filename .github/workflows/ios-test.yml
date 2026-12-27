@@ -18,8 +18,8 @@ concurrency:
 
 jobs:
   build-and-test:
-    # macos-15 默认带 Xcode 16.4，满足本工程 Xcode 16+ 的要求
-    runs-on: macos-15
+    # macos-15-intel 默认带 Xcode 16.4，且比 arm64 免费池更容易被分配；满足工程 Xcode 16+ 要求
+    runs-on: macos-15-intel
     timeout-minutes: 40
 
     steps:

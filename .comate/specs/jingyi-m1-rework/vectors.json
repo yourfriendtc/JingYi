@@ -1,0 +1,20 @@
+{
+  "dummy": {
+    "key": "test-api-key",
+    "secret": "test-api-secret",
+    "date": "Mon, 13 Dec 2021 03:37:23 GMT",
+    "signature": "c03tsIoiNlH0ygKlqzqS04g9NEvQRNSSlu2XsUGFP8I=",
+    "auth_origin": "api_key=\"test-api-key\", algorithm=\"hmac-sha256\", headers=\"host date request-line\", signature=\"c03tsIoiNlH0ygKlqzqS04g9NEvQRNSSlu2XsUGFP8I=\"",
+    "authorization": "YXBpX2tleT0idGVzdC1hcGkta2V5IiwgYWxnb3JpdGhtPSJobWFjLXNoYTI1NiIsIGhlYWRlcnM9Imhvc3QgZGF0ZSByZXF1ZXN0LWxpbmUiLCBzaWduYXR1cmU9ImMwM3RzSW9pTmxIMHlnS2xxenFTMDRnOU5FdlFSTlNTbHUyWHNVR0ZQOEk9Ig==",
+    "raw": "wss://ws-api.xf-yun.com/v1/private/simult_interpretation?authorization=YXBpX2tleT0idGVzdC1hcGkta2V5IiwgYWxnb3JpdGhtPSJobWFjLXNoYTI1NiIsIGhlYWRlcnM9Imhvc3QgZGF0ZSByZXF1ZXN0LWxpbmUiLCBzaWduYXR1cmU9ImMwM3RzSW9pTmxIMHlnS2xxenFTMDRnOU5FdlFSTlNTbHUyWHNVR0ZQOEk9Ig%3D%3D&date=Mon%2C%2013%20Dec%202021%2003%3A37%3A23%20GMT&host=ws-api.xf-yun.com&serviceId=simult_interpretation"
+  },
+  "plus_dummy": {
+    "key": "test-key~",
+    "secret": "test-api-secret",
+    "date": "Mon, 13 Dec 2021 03:37:23 GMT",
+    "signature": "c03tsIoiNlH0ygKlqzqS04g9NEvQRNSSlu2XsUGFP8I=",
+    "auth_origin": "api_key=\"test-key~\", algorithm=\"hmac-sha256\", headers=\"host date request-line\", signature=\"c03tsIoiNlH0ygKlqzqS04g9NEvQRNSSlu2XsUGFP8I=\"",
+    "authorization": "YXBpX2tleT0idGVzdC1rZXl+IiwgYWxnb3JpdGhtPSJobWFjLXNoYTI1NiIsIGhlYWRlcnM9Imhvc3QgZGF0ZSByZXF1ZXN0LWxpbmUiLCBzaWduYXR1cmU9ImMwM3RzSW9pTmxIMHlnS2xxenFTMDRnOU5FdlFSTlNTbHUyWHNVR0ZQOEk9Ig==",
+    "raw": "wss://ws-api.xf-yun.com/v1/private/simult_interpretation?authorization=YXBpX2tleT0idGVzdC1rZXl%2BIiwgYWxnb3JpdGhtPSJobWFjLXNoYTI1NiIsIGhlYWRlcnM9Imhvc3QgZGF0ZSByZXF1ZXN0LWxpbmUiLCBzaWduYXR1cmU9ImMwM3RzSW9pTmxIMHlnS2xxenFTMDRnOU5FdlFSTlNTbHUyWHNVR0ZQOEk9Ig%3D%3D&date=Mon%2C%2013%20Dec%202021%2003%3A37%3A23%20GMT&host=ws-api.xf-yun.com&serviceId=simult_interpretation"
+  }
+}

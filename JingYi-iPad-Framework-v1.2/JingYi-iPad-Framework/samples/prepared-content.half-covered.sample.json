@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "half-covered-sample",
+  "title": "半覆盖测试夹具（仅用于验证 mixed 来源模式）",
+  "items": [
+    {
+      "id": "half-q1",
+      "type": "qa",
+      "title": "ATP and cellular respiration",
+      "question": "Why do cells need ATP, and how do they make most of it?",
+      "aliases": [
+        "Why is ATP important, and where is most ATP produced?",
+        "Why do cells need ATP and how is most ATP made?"
+      ],
+      "keywords": ["ATP", "cellular respiration", "mitochondria", "energy currency"],
+      "answerZh": "ATP 是细胞内的主要能量货币，能直接为许多耗能反应提供能量。",
+      "answerEn": "ATP is the cell's main energy currency and directly powers many energy-requiring reactions."
+    }
+  ]
+}

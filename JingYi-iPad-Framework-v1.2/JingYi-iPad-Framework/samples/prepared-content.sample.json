@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "biology-midterm-sample",
+  "title": "生物期中复习（示例知识包）",
+  "items": [
+    {
+      "id": "bio-q12",
+      "type": "qa",
+      "title": "Mitosis vs. meiosis",
+      "question": "What is the difference between mitosis and meiosis?",
+      "aliases": [
+        "How are mitosis and meiosis different?",
+        "How does meiosis differ from mitosis?",
+        "mitosis vs meiosis"
+      ],
+      "keywords": ["cell division", "gametes", "chromosomes", "body cells"],
+      "answerZh": "有丝分裂产生两个与亲代遗传信息相同的体细胞；减数分裂经过两次分裂，产生四个染色体数目减半的生殖细胞。",
+      "answerEn": "Mitosis produces two genetically identical body cells. Meiosis has two rounds of division and produces four gametes with half the chromosome number."
+    },
+    {
+      "id": "bio-q13",
+      "type": "qa",
+      "title": "Sleep and memory",
+      "question": "Why does sleep matter for memory?",
+      "aliases": [
+        "How does sleep affect memory?",
+        "What does sleep do for learning?",
+        "why do we need sleep for memory"
+      ],
+      "keywords": ["memory consolidation", "slow-wave sleep", "REM sleep", "hippocampus"],
+      "answerZh": "睡眠帮助巩固记忆：在慢波睡眠期间，海马体会重放清醒时形成的活动模式，使新记忆逐渐稳定下来；REM 睡眠也与记忆整合有关。",
+      "answerEn": "Sleep supports memory consolidation. During slow-wave sleep, the hippocampus replays patterns formed while awake, helping new memories stabilize; REM sleep is also involved in memory integration."
+    },
+    {
+      "id": "bio-q14",
+      "type": "qa",
+      "title": "ATP",
+      "question": "What is ATP?",
+      "aliases": ["What does ATP stand for?", "What is adenosine triphosphate?"],
+      "keywords": ["adenosine triphosphate", "energy currency", "cellular respiration"],
+      "answerZh": "ATP 是腺苷三磷酸，是细胞内的主要能量货币；它通过水解高能磷酸键为许多耗能反应提供能量。",
+      "answerEn": "ATP is adenosine triphosphate, the cell's main energy currency. Hydrolysis of its high-energy phosphate bonds powers many energy-requiring reactions."
+    },
+    {
+      "id": "bio-q15",
+      "type": "qa",
+      "title": "Photosynthesis",
+      "question": "What are the two main stages of photosynthesis?",
+      "aliases": ["What happens in the light reactions and the Calvin cycle?"],
+      "keywords": ["light reactions", "Calvin cycle", "chloroplast", "glucose"],
+      "answerZh": "光合作用分为光反应和卡尔文循环。光反应在类囊体膜上进行，利用光能产生 ATP 和 NADPH；卡尔文循环在基质中利用这些产物固定二氧化碳并合成糖。",
+      "answerEn": "Photosynthesis has two main stages. The light reactions take place in the thylakoid membranes and use light energy to produce ATP and NADPH. The Calvin cycle uses those products in the stroma to fix carbon dioxide and build sugars."
+    },
+    {
+      "id": "bio-q16",
+      "type": "qa",
+      "title": "Osmosis",
+      "question": "What is osmosis?",
+      "aliases": ["How does water move across a membrane?"],
+      "keywords": ["water potential", "semipermeable membrane", "diffusion"],
+      "answerZh": "渗透是水分子通过选择透过性膜，从水势较高（溶质浓度较低）的一侧向水势较低的一侧扩散的过程。",
+      "answerEn": "Osmosis is the diffusion of water across a selectively permeable membrane from higher water potential (lower solute concentration) toward lower water potential (higher solute concentration)."
+    },
+    {
+      "id": "bio-n7",
+      "type": "note",
+      "title": "Sleep and memory",
+      "text": "Class notes: Sleep is not a passive state. During slow-wave sleep, the hippocampus replays neural activity patterns from the day. This replay strengthens connections in the cortex and helps turn labile memories into stable ones. REM sleep has been linked to procedural memory and emotional processing. In Mr. Lee's class, the summary phrase for this unit is: replay and prune. Caffeine and late-night studying can reduce sleep duration and interfere with consolidation."
+    },
+    {
+      "id": "bio-n8",
+      "type": "note",
+      "title": "Cellular respiration overview",
+      "text": "Cellular respiration converts the chemical energy in glucose into ATP. Glycolysis occurs in the cytoplasm and produces pyruvate and a small amount of ATP. Pyruvate oxidation and the citric acid cycle occur in the mitochondrial matrix, producing carbon dioxide and electron carriers. Oxidative phosphorylation happens at the inner mitochondrial membrane and produces most of the ATP."
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+# Xcode / build products
+DerivedData/
+build/
+*.xcresult
+*.xcuserstate
+xcuserdata/
+
+# macOS
+.DS_Store
+
+# Never commit secrets, credentials, recordings or logs
+*.p12
+*.mobileprovision
+*.wav
+*.pcm
+*.log
+.env
+Secrets.plist

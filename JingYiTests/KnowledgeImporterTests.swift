@@ -593,7 +593,7 @@ final class KnowledgeImporterTests: XCTestCase {
         XCTAssertEqual(result.chunks.count, 2001)
         XCTAssertEqual(result.warnings.count, 1)
         XCTAssertTrue(result.warnings[0].contains("2000"))
-        XCTAssertEqual(result.chunks.last?.id, "big/q2000")
+        XCTAssertEqual(result.chunks.last?.id, "json/big/q2000")
     }
 
     // MARK: - importFile dispatch

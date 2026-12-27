@@ -18,8 +18,8 @@ concurrency:
 
 jobs:
   build-and-test:
-    # macos-15-intel 默认带 Xcode 16.4，且比 arm64 免费池更容易被分配；满足工程 Xcode 16+ 要求
-    runs-on: macos-15-intel
+    # macos-26 是当前 GitHub-hosted macOS 主池（默认 Xcode 26，满足本工程 Xcode 16+ 的要求）
+    runs-on: macos-26
     timeout-minutes: 40
 
     steps:

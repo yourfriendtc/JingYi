@@ -245,7 +245,9 @@ check(
     and "func stream(messages: [ChatMessage]) -> AsyncThrowingStream<String, Error>" in llm_file
     and "final class OpenAICompatibleLLMClient: LLMClient" in llm_file
     and "session.bytes(for: request)" in llm_file
-    and "bytes.lines" in llm_file,
+    and "consumeLines(from: bytes" in llm_file
+    and "for try await byte in bytes" in llm_file
+    and "bytes.lines" not in llm_file,
 )
 check(
     "LLMConfiguration defaults + redactedDescription without apiKey",
@@ -337,6 +339,8 @@ check(
     all(token in mock_file for token in (
         "final class MockLLMClient: LLMClient",
         "static func scriptedAnswer(for messages: [ChatMessage]) -> String",
+        "static func targetEnglish(in userMessage: String) -> String",
+        "let target = targetEnglish(in: user).lowercased()",
         "<use>prepared</use>",
         "<use>mixed</use>",
         "<use>general</use>",
@@ -679,10 +683,11 @@ check("total Swift test method count includes M3 tests", total_test_methods >= 3
 
 llm_tests_file = read(ROOT / "JingYiTests/LLMClientTests.swift")
 check(
-    "LLMClient tests use URLProtocol stub (no real network)",
+    "LLMClient tests use URLProtocol stub (no real network) and multi-event SSE fixtures",
     "class StubURLProtocol: URLProtocol" in llm_tests_file
     and "protocolClasses = [StubURLProtocol.self]" in llm_tests_file
-    and "https://api.deepseek.com/" in llm_tests_file,
+    and "https://api.deepseek.com/" in llm_tests_file
+    and 'XCTAssertEqual(result.deltas, ["Hi", "there"])' in llm_tests_file,
 )
 
 mock_tests_file = read(ROOT / "JingYiTests/MockLLMClientTests.swift")

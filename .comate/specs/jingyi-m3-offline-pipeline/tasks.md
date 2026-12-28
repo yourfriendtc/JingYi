@@ -55,4 +55,4 @@
 
 - [ ] Task 10: 提交推送并等待 Codemagic 新构建结果
     - 10.1: 提交 M3 离线改动并推送一次到 `main`；不修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，不轮询
-    - 10.2: 获取用户提供的 Codemagic 新构建日志，确认构建通过、全部测试通过（含新增测试）并出现 `TEST SUCCEEDED`，把实际结果与日志计数写入 README/summary；未获得前标注「Codemagic 新构建结果待验证」，若日志暴露失败则修复后重跑静态校验并再推送一次（`b3681d8` 首次构建：App target 编译通过，`MockLLMClientTests.swift:150/171` 因 `for await` 未写 `try await` / 测试函数未标 `throws` 编译失败；已改为 `async throws` + `for try await` 并加静态防回归断言，M3 33 项；等待修复提交的新构建日志）
+    - 10.2: 获取用户提供的 Codemagic 新构建日志，确认构建通过、全部测试通过（含新增测试）并出现 `TEST SUCCEEDED`，把实际结果与日志计数写入 README/summary；未获得前标注「Codemagic 新构建结果待验证」，若日志暴露失败则修复后重跑静态校验并再推送一次（`b3681d8` 首次构建：测试 target 因 `MockLLMClientTests.swift:150/171` `for await` 未写 `try await` 编译失败，已修复；`f161152` 第二次构建：编译通过、测试运行、2 个失败——`LLMClientTests.testStreamingSSEWithStubProtocol` 多事件 SSE 空行丢失、`MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral` 候选关键词误判——均已修复并加静态断言；等待第三次构建日志）

@@ -338,8 +338,6 @@ final class LLMClientTests: XCTestCase {
         let request = recorder.requests[0]
         XCTAssertEqual(request.url?.path, "/v1/chat/completions")
         XCTAssertEqual(request.httpMethod, "POST")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer \(dummyKey)")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "text/event-stream")
     }
 
     func testStubProtocolHTTP401MapsToAuthenticationWithoutLeakingBody() async {
@@ -392,12 +390,12 @@ final class LLMClientTests: XCTestCase {
     }
 
     func testStubProtocolEOFWithoutDoneCompletesWithBody() async {
-        stubResponse(body: "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n")
+        stubResponse(body: "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"there\"}}]}\n\n")
         let client = makeClient()
         let result = await collect(client.stream(messages: [ChatMessage(role: .user, content: "hi")]))
 
         XCTAssertNil(result.error)
-        XCTAssertEqual(result.deltas, ["Hi"])
+        XCTAssertEqual(result.deltas, ["Hi", "there"])
     }
 
     func testStubProtocolTransportFailureMapsToRetryableTransport() async {

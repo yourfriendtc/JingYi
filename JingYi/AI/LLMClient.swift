@@ -238,10 +238,8 @@ final class OpenAICompatibleLLMClient: LLMClient {
                     }
                     let contentType = http.value(forHTTPHeaderField: "Content-Type")
                     var decoder = SSEDecoder(contentType: contentType)
-                    for try await line in bytes.lines {
-                        if Task.isCancelled { throw CancellationError() }
-                        let events = decoder.consume(line + "\n")
-                        if Self.finishIfNeeded(events, continuation: continuation) { return }
+                    if try await consumeLines(from: bytes, decoder: &decoder, continuation: continuation) {
+                        return
                     }
                     if Task.isCancelled { throw CancellationError() }
                     if Self.finishIfNeeded(decoder.finish(), continuation: continuation) { return }
@@ -260,6 +258,43 @@ final class OpenAICompatibleLLMClient: LLMClient {
                 task.cancel()
             }
         }
+    }
+
+    /// 逐字节按 CR / LF / CRLF 切行（**保留空行**，确保 SSE 事件边界不丢失），每行补 `\n` 喂给 `SSEDecoder`。
+    /// 不使用 `AsyncLineSequence`，避免空行被吞导致多事件 SSE 无法按空行派发。
+    /// UTF-8 多字节字符的字节均 ≥ 0x80，不会与 0x0A / 0x0D 冲突，按行解码安全。
+    private func consumeLines(
+        from bytes: URLSession.AsyncBytes,
+        decoder: inout SSEDecoder,
+        continuation: AsyncThrowingStream<String, Error>.Continuation
+    ) async throws -> Bool {
+        var lineBytes: [UInt8] = []
+        var sawCarriageReturn = false
+
+        func feedLine(_ decoder: inout SSEDecoder) -> Bool {
+            let line = String(decoding: lineBytes, as: UTF8.self)
+            lineBytes.removeAll(keepingCapacity: true)
+            let events = decoder.consume(line + "\n")
+            return Self.finishIfNeeded(events, continuation: continuation)
+        }
+
+        for try await byte in bytes {
+            if Task.isCancelled { throw CancellationError() }
+            if sawCarriageReturn {
+                sawCarriageReturn = false
+                if byte == 0x0A { continue }
+            }
+            if byte == 0x0D || byte == 0x0A {
+                if feedLine(&decoder) { return true }
+                if byte == 0x0D { sawCarriageReturn = true }
+                continue
+            }
+            lineBytes.append(byte)
+        }
+        if !lineBytes.isEmpty {
+            if feedLine(&decoder) { return true }
+        }
+        return false
     }
 
     /// 返回 true 表示流已结束（done / 错误帧）。

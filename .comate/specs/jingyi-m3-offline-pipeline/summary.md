@@ -8,8 +8,8 @@
 
 | 文件 | 类型 | 内容 |
 |---|---|---|
-| `JingYi/AI/LLMClient.swift` | 新增 | `LLMConfiguration`（默认 `https://api.deepseek.com` / `deepseek-chat` / temperature 0.2 / maxTokens 800 / `allowInsecureHTTP=false`；`redactedDescription` 不含 apiKey）、`LLMChatRequest`（`max_tokens`、`stream: true`）、`LLMClientError`（configuration/authentication/insufficientBalance/notFound/rateLimited/server/transport/invalidResponse/streamError/emptyResponse/cancelled；`isRetryable`、`isConfigurationPause`、中文 `userMessage`、`mapHTTPStatus`、`mapConfigurationError`、`mapTransportError`）、`LLMRequestBuilder`（POST `/chat/completions`、Bearer/Content-Type/Accept、请求超时 60s、资源超时 600s、错误体上限 64KB）、`LLMClient` 协议、`OpenAICompatibleLLMClient`（`URLSession.bytes(for:)` + `bytes.lines` 喂 `SSEDecoder`；`[DONE]`/无 `[DONE]` EOF/非流式 JSON/SSE 错误帧；非 2xx 只映射状态码） |
-| `JingYi/AI/MockLLMClient.swift` | 新增（整文件 `#if DEBUG`） | `MockLLMClient`：`scriptedAnswer(for:)` 覆盖 prepared（mitosis + 候选）/ mixed（ATP + 候选）/ general（问句睡眠示例、陈述要点）；分块流式（默认 5 字符、可注入 chunkSize/chunkDelay/sleep、`onTermination` 取消）；`requests` 线程安全记录；`Mode.automatic/.fixed`；`chunked` 纯函数 |
+| `JingYi/AI/LLMClient.swift` | 新增 | `LLMConfiguration`（默认 `https://api.deepseek.com` / `deepseek-flash`（后续按 2026-12-27 官方文档由 `deepseek-chat` 更新，另预留 `proModel = "deepseek-v4-pro"`）/ temperature 0.2 / maxTokens 800 / `allowInsecureHTTP=false`；`redactedDescription` 不含 apiKey）、`LLMChatRequest`（`max_tokens`、`stream: true`）、`LLMClientError`（configuration/authentication/insufficientBalance/notFound/rateLimited/server/transport/invalidResponse/streamError/emptyResponse/cancelled；`isRetryable`、`isConfigurationPause`、中文 `userMessage`、`mapHTTPStatus`、`mapConfigurationError`、`mapTransportError`）、`LLMRequestBuilder`（POST `/chat/completions`、Bearer/Content-Type/Accept、请求超时 60s、资源超时 600s、错误体上限 64KB）、`LLMClient` 协议、`OpenAICompatibleLLMClient`（`URLSession.bytes(for:)` 逐字节按 CR/LF/CRLF 切行并保留空行喂 `SSEDecoder`；`[DONE]`/无 `[DONE]` EOF/非流式 JSON/SSE 错误帧；非 2xx 只映射状态码） |
+| `JingYi/AI/MockLLMClient.swift` | 新增（整文件 `#if DEBUG`） | `MockLLMClient`：`scriptedAnswer(for:)` 覆盖 prepared（目标含 mitosis/meiosis + 候选）/ mixed（目标含 ATP + 候选）/ general（问句睡眠示例、陈述要点）；`targetEnglish(in:)` 只取 `ENGLISH TRANSCRIPT:` 下一行做关键词判断，避免候选资料关键词误触发；分块流式（默认 5 字符、可注入 chunkSize/chunkDelay/sleep、`onTermination` 取消）；`requests` 线程安全记录；`Mode.automatic/.fixed`；`chunked` 纯函数 |
 | `JingYi/AI/AnswerJobQueue.swift` | 新增 | `AnswerJob`（id/kind/targetEnglish/targetChinese/context/anchorCaptionIDs/createdAt）；`AnswerJobQueue`：`maxPendingStatements = 2`、`enqueue` 返回被丢弃的最旧 statement（question 永不丢）、`dequeue` question 优先/同类 FIFO、`removeAll`、`removePendingStatements` |
 | `JingYi/AI/AnswerPipeline.swift` | 新增 | `@MainActor @Observable`：单 worker（`workerTask` + `workerGeneration`）、`answers`（最多 50）、`visibleAnswers`（过滤后最多 3）、`enqueue`（同步建 `.queued` 回答、裁剪旧 statement 标 `.cancelled`）、`run`（`candidatesProvider` → `AnswerPromptBuilder.build` → `client.stream` → `AnswerTagParser.ingest` → `applyPartial` → `finish(validSourceIDs:titles:)` → `applyFinal`；空回答 `.failed("AI 返回了空回答")`）、可重试错误重试一次（先标「AI 回答暂时不可用，正在重试…」保留正文 → `clearBody` 复用同 id → 1s + 0–20% 抖动等待）、401/403/402/404/配置错误置 `pausedErrorMessage` 并清空未开始陈述、后续任务快速失败、`cancelAllForSuspend` 保留正文、`reset`、`resumeAfterConfigurationFix`；全局 `defaultAnswerPipelineSleep` |
 | `JingYi/Domain/AnswerPresentation.swift` | 新增 | 纯函数：`sourceLabel`（`备课资料` / `备课资料 + AI 补充` / `AI 综合回答`；prepared/mixed 附 ` · 标题`；general 不附标题；nil 返回 nil）、`pausedSuffix`（仅 cancelled 且有正文 → `（已暂停）`）、`errorText`（仅 failed）、`isVisible`（queued 不显示；空正文 cancelled 不显示）、`hasBody` |
@@ -61,20 +61,23 @@
 - `.streamError` 不保留服务端 message（统一「AI 服务返回错误」），避免任何响应原文进入 UI/错误；`LLMClientTests` 断言不泄漏。
 - 默认重试等待改为全局 `defaultAnswerPipelineSleep`（避免 `@MainActor` 类型静态属性在默认参数中的隔离风险）。
 - `MockLLMClient` 测试新增 `testConfigurationErrorMappingIsNonRetryableAndPauses`（LLMClientTests）后 LLMClient 测试为 15 个；总计新增 64 个测试。
+- 第二次 Codemagic 构建后修正：`OpenAICompatibleLLMClient` 不再使用 `AsyncLineSequence`（多事件 SSE 的空行未被保留，导致事件无法按空行派发），改为对 `URLSession.AsyncBytes` 逐字节按 CR/LF/CRLF 切行并保留空行、每行补 `\n` 喂 `SSEDecoder`；`MockLLMClient` 的关键词判断改为只看目标英文（`targetEnglish(in:)`）；`LLMClientTests.testStreamingSSEWithStubProtocol` 不再在 `URLProtocol` 桩请求上断言 Authorization/Accept（请求构造测试已覆盖），`testStubProtocolEOFWithoutDoneCompletesWithBody` 改为两事件 SSE 固件。
 
 ## 5. 提交与 Codemagic 验证状态
 
 - 状态文档与 M3 实现一起提交并推送一次到 `main`（`78b27e6`）；随后服务商默认配置更新提交 `b3681d8` 也已推送（`main == origin/main`）；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，未轮询。
 - **`b3681d8`（含 M3）首次 Codemagic 构建实际结果（用户提供日志，2026-12-27 16:18 UTC / 2026-12-28 北京时间）**：环境为 Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器；App target 编译通过；`JingYiTests` 仅 `MockLLMClientTests.swift:150/171` 报 `error: call can throw, but the error is not handled`（`for await` 遍历 `AsyncThrowingStream<String, Error>` 未写 `try await`，测试函数 `testMockOutputFlowsThroughAnswerTagParser` 未标 `throws`），测试未运行，日志 `** TEST FAILED **`、`Step 4 script 'Run unit tests' exited with status code 65`。
-- **修复**：测试函数改为 `async throws`，两处循环改为 `for try await chunk in ...`；`verify_static.py` 增加 1 项防回归断言（要求 `async throws` + `for try await` 且不存在 `for await chunk in`），M3 静态校验 33/34/28/57/22/50 全部通过。
-- **修复后的 Codemagic 新构建实际结果：待验证**（尚未获得修复提交的新构建日志；未获得前不声称 `TEST SUCCEEDED`）。需在 Codemagic 的 `iOS Simulator Build and Test` 新构建中确认：构建通过、全部测试通过（静态发现 325）、日志 `TEST SUCCEEDED` 与 `Executed` 计数。
+- **修复**：测试函数改为 `async throws`，两处循环改为 `for try await chunk in ...`（commit `f161152`）；`verify_static.py` 增加 1 项防回归断言（要求 `async throws` + `for try await` 且不存在 `for await chunk in`），M3 静态校验 33/34/28/57/22/50 全部通过。
+- **`f161152` 第二次 Codemagic 构建实际结果（用户提供日志，2026-12-27 16:27 UTC）**：环境为 Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器；构建通过、测试实际运行；325 个测试中 2 个失败（日志 `** TEST FAILED **`、退出码 65；粘贴日志未含 `Executed` 汇总行）：① `LLMClientTests.testStreamingSSEWithStubProtocol`（`AsyncLineSequence` 未保留 SSE 空行，多事件 SSE 被合并，`[DONE]` 前无 delta）；② `MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral`（`scriptedAnswer` 在整段 user prompt 中匹配关键词，候选资料含 mitosis 使 ATP 问句误判为 prepared）。
+- **第二次修复**：`OpenAICompatibleLLMClient` 改为逐字节 CR/LF/CRLF 切行并保留空行喂 `SSEDecoder`；`MockLLMClient` 新增 `targetEnglish(in:)` 仅对目标英文匹配关键词；EOF 测试改为两事件固件；M3 静态校验同步断言（M3 33 项，全部通过）。
+- **第三次 Codemagic 新构建实际结果：待验证**（尚未获得修复提交的新构建日志；未获得前不声称 `TEST SUCCEEDED`）。需在 Codemagic 的 `iOS Simulator Build and Test` 新构建中确认：构建通过、全部测试通过（静态发现 325）、日志 `TEST SUCCEEDED` 与 `Executed` 计数。
 
 ## 6. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Codemagic 新构建（修复 `MockLLMClientTests` 的 `for try await` 后，预期 325 测试） | **待验证**（`b3681d8` 首次构建 `TEST FAILED` 于测试 target 编译；等待修复提交的实际日志） |
-| Xcode 16.4 编译 M3 新增 Swift 代码（`URLSession.bytes(for:)`/`bytes.lines`、`@Observable` pipeline/coordinator、`AsyncGate`/`FakeLLMClient`、`URLProtocol` 桩测试、SwiftUI 双栏 `GeometryReader` 布局） | **App target 已在 `b3681d8` 构建中编译通过；其他测试文件编译通过，`MockLLMClientTests` 修复后待新构建验证** |
+| Codemagic 新构建（修复多事件 SSE 空行与 Mock 关键词误判后，预期 325 测试） | **待验证**（`f161152` 构建编译通过、测试运行、2 个失败已修复；等待第三次构建实际日志） |
+| Xcode 16.4 编译 M3 新增 Swift 代码（`URLSession.bytes(for:)` 逐字节切行、`@Observable` pipeline/coordinator、`AsyncGate`/`FakeLLMClient`、`URLProtocol` 桩测试、SwiftUI 双栏 `GeometryReader` 布局） | **App target 与全部测试文件已在 `f161152` 构建中编译通过；测试逻辑修复待第三次构建验证** |
 | 真实 DeepSeek（或 OpenAI 兼容服务）流式接口、测试连接、401/402/429 真实行为 | **待验证**（无真实 Key；本轮只用 `URLProtocol` 桩测试真实客户端） |
 | 真实备课检索与 `prepared`/`mixed` 来源标题映射（M3 `candidatesProvider` 默认为空，所有回答为 `AI 综合回答`） | M4 实现后验证（当前仅 Mock/单元测试覆盖三种标签） |
 | 双栏舞台、回答列（来源标签/`（已暂停）`/错误行/字号缩放/自动换行/滚底）、设置页的模拟器人工视觉验收 | **待验证**（未做人工验收） |

@@ -13,20 +13,153 @@ protocol XunfeiV2Socket: AnyObject {
     func sendPing() async throws
     func receive() async throws -> XunfeiV2SocketMessage
     func cancel() async
+    /// 脱敏连接阶段诊断（不包含 URL/query/密钥）；默认 nil。
+    var connectionDiagnostic: String? { get }
+}
+
+extension XunfeiV2Socket {
+    var connectionDiagnostic: String? { nil }
+}
+
+/// 捕获 URLSessionWebSocketTask 的连接阶段状态：只记录布尔值、HTTP 状态码、close code 与错误码。
+private final class XunfeiV2WebSocketDelegate: NSObject, URLSessionWebSocketDelegate {
+    private let lock = NSLock()
+    private var didOpen = false
+    private var openProtocolName: String?
+    private var closeCode: Int?
+    private var didComplete = false
+    private var errorCode: Int?
+    private var errorIsURLError = false
+    private var httpStatusCode: Int?
+
+    func recordOpen(protocolName: String?, response: URLResponse?) {
+        lock.lock()
+        didOpen = true
+        openProtocolName = Self.sanitizedProtocol(protocolName)
+        if let status = (response as? HTTPURLResponse)?.statusCode {
+            httpStatusCode = status
+        }
+        lock.unlock()
+    }
+
+    func recordClose(closeCode: URLSessionWebSocketTask.CloseCode, response: URLResponse?) {
+        lock.lock()
+        self.closeCode = closeCode.rawValue
+        if let status = (response as? HTTPURLResponse)?.statusCode {
+            httpStatusCode = status
+        }
+        lock.unlock()
+    }
+
+    func recordCompletion(error: Error?, response: URLResponse?) {
+        lock.lock()
+        didComplete = true
+        if let status = (response as? HTTPURLResponse)?.statusCode {
+            httpStatusCode = status
+        }
+        if let error {
+            recordErrorLocked(error)
+        }
+        lock.unlock()
+    }
+
+    func recordReceiveFailure(error: Error, response: URLResponse?) {
+        lock.lock()
+        if let status = (response as? HTTPURLResponse)?.statusCode {
+            httpStatusCode = status
+        }
+        recordErrorLocked(error)
+        lock.unlock()
+    }
+
+    func snapshot() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        var parts: [String] = [
+            "open=\(didOpen)",
+            "httpStatus=\(httpStatusCode.map(String.init) ?? "nil")",
+            "closeCode=\(closeCode.map(String.init) ?? "nil")",
+            "complete=\(didComplete)"
+        ]
+        if let openProtocolName, !openProtocolName.isEmpty {
+            parts.append("subprotocol=\(openProtocolName)")
+        }
+        if let errorCode {
+            let label = errorIsURLError ? "URLError" : "Error"
+            parts.append("\(label)(\(errorCode))")
+        }
+        return parts.joined(separator: ",")
+    }
+
+    private func recordErrorLocked(_ error: Error) {
+        if let urlError = error as? URLError {
+            errorCode = urlError.code.rawValue
+            errorIsURLError = true
+        } else if let nsError = error as? NSError {
+            errorCode = nsError.code
+            errorIsURLError = false
+        }
+    }
+
+    private static func sanitizedProtocol(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let allowed = value.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." }
+        guard !allowed.isEmpty else { return nil }
+        return String(allowed.prefix(32))
+    }
+
+    // MARK: - URLSessionWebSocketDelegate
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didOpenWithProtocol protocolName: String?
+    ) {
+        recordOpen(protocolName: protocolName, response: webSocketTask.response)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+        reason: Data?
+    ) {
+        _ = reason
+        recordClose(closeCode: closeCode, response: webSocketTask.response)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didCompleteWithError error: Error?
+    ) {
+        recordCompletion(error: error, response: task.response)
+    }
 }
 
 /// 真实 WebSocket 实现；`URLSession`/`URLSessionWebSocketTask` 仅允许出现在本文件（及 LLMClient 的 HTTP）。
 final class URLSessionXunfeiV2Socket: XunfeiV2Socket {
     private let session: URLSession
     private let task: URLSessionWebSocketTask
+    private let webSocketDelegate: XunfeiV2WebSocketDelegate
 
     init(url: URL, timeout: TimeInterval = 10) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = max(1, timeout)
         configuration.timeoutIntervalForResource = 600
-        let session = URLSession(configuration: configuration)
+        let webSocketDelegate = XunfeiV2WebSocketDelegate()
+        let session = URLSession(
+            configuration: configuration,
+            delegate: webSocketDelegate,
+            delegateQueue: nil
+        )
+        self.webSocketDelegate = webSocketDelegate
         self.session = session
         self.task = session.webSocketTask(with: url)
+    }
+
+    var connectionDiagnostic: String? {
+        webSocketDelegate.snapshot()
     }
 
     func connect(url: URL) async throws {
@@ -56,14 +189,19 @@ final class URLSessionXunfeiV2Socket: XunfeiV2Socket {
     }
 
     func receive() async throws -> XunfeiV2SocketMessage {
-        let message = try await task.receive()
-        switch message {
-        case .string(let text):
-            return .text(text)
-        case .data(let data):
-            return .binary(data)
-        default:
-            return .binary(Data())
+        do {
+            let message = try await task.receive()
+            switch message {
+            case .string(let text):
+                return .text(text)
+            case .data(let data):
+                return .binary(data)
+            default:
+                return .binary(Data())
+            }
+        } catch {
+            webSocketDelegate.recordReceiveFailure(error: error, response: task.response)
+            throw error
         }
     }
 
@@ -174,8 +312,11 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
     private var reconnectAttempt = 0
     private var asrFrameCount = 0
     private var transFrameCount = 0
+    private var handshakeMessageCount = 0
+    private var handshakeIgnoredMessageCount = 0
     private var lastTransportErrorCode: Int?
     private var lastTransportErrorIsURLError = false
+    private var lastSocketDiagnosticText: String?
 
     init(
         configuration: XunfeiV2EngineConfiguration,
@@ -237,6 +378,25 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
         return lastTransportErrorIsURLError ? "URLError(\(code))" : "TransportError(\(code))"
     }
 
+    /// 脱敏 WebSocket 连接阶段诊断：open/httpStatus/closeCode/complete/error，不含 URL/query/密钥。
+    var lastSocketDiagnostic: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastSocketDiagnosticText
+    }
+
+    var receivedHandshakeMessageCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return handshakeMessageCount
+    }
+
+    var ignoredHandshakeMessageCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return handshakeIgnoredMessageCount
+    }
+
     // MARK: - SpeechTranslationEngine
 
     func connect() async throws {
@@ -262,12 +422,14 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
                 throw XunfeiV2EngineError.transNotAvailable(code: code)
             }
         } catch {
+            rememberSocketDiagnostic(socket)
             await socket.cancel()
             let mapped = mapError(error)
             emit(.state(.failed(mapped.userMessage)))
             throw mapped
         }
 
+        rememberSocketDiagnostic(socket)
         let generation = startSession(socket: socket, resetAssembler: true)
         let task = Task { [weak self] in
             _ = await self?.receiveLoop(socket: socket, generation: generation)
@@ -459,6 +621,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
                 try handleIncoming(message, now: now())
             } catch {
                 if Task.isCancelled { return }
+                rememberSocketDiagnostic(socket)
                 let mapped = mapError(error)
                 if mapped == .cancelled { return }
                 if mapped == .transport {
@@ -546,29 +709,47 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
     }
 
     private func receiveHandshake(socket: XunfeiV2Socket) async throws -> Int? {
+        lock.lock()
+        handshakeMessageCount = 0
+        handshakeIgnoredMessageCount = 0
+        lock.unlock()
         while !Task.isCancelled {
             let message = try await socket.receive()
             switch message {
             case .binary:
+                recordHandshakeMessage(ignored: true)
                 continue
             case .text(let text):
                 let decoded: XunfeiV2DecodedMessage
                 do {
                     decoded = try XunfeiV2WireModels.decode(text: text)
                 } catch {
+                    recordHandshakeMessage(ignored: true)
                     throw XunfeiV2EngineError.handshakeFailed
                 }
                 switch decoded {
                 case .actionStarted(let code):
+                    recordHandshakeMessage(ignored: false)
                     return code
                 case .actionEnded(let code):
+                    recordHandshakeMessage(ignored: false)
                     throw XunfeiV2EngineError.serverError(code: code)
                 case .actionOther, .asr, .trans, .ttsIgnored, .completionMarkerIgnored, .ignored:
+                    recordHandshakeMessage(ignored: true)
                     continue
                 }
             }
         }
         throw XunfeiV2EngineError.cancelled
+    }
+
+    private func recordHandshakeMessage(ignored: Bool) {
+        lock.lock()
+        handshakeMessageCount += 1
+        if ignored {
+            handshakeIgnoredMessageCount += 1
+        }
+        lock.unlock()
     }
 
     private func handleIncoming(_ message: XunfeiV2SocketMessage, now: Date) throws {
@@ -693,9 +874,13 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
         guard let endpoint = URL(string: configuration.endpointURLString) else {
             throw XunfeiV2EngineError.invalidEndpoint
         }
+        // 凭证进入签名前去除首尾空白（防止环境变量自带换行/空格导致签名失败）；绝不记录凭证内容。
+        let appId = configuration.appId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = configuration.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiSecret = configuration.apiSecret.trimmingCharacters(in: .whitespacesAndNewlines)
         let params = XunfeiV2AuthParams.defaultParams(
-            appId: configuration.appId,
-            accessKeyId: configuration.apiKey,
+            appId: appId,
+            accessKeyId: apiKey,
             uuid: uuidProvider(),
             utc: XunfeiV2Auth.utcString(now()),
             lang: configuration.lang,
@@ -710,7 +895,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
             return try XunfeiV2Auth.signedURL(
                 endpoint: endpoint,
                 params: params,
-                apiSecret: configuration.apiSecret
+                apiSecret: apiSecret
             )
         } catch let error as XunfeiV2AuthError {
             throw mapAuthError(error)
@@ -726,6 +911,13 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
         case .invalidConfiguration:
             return .invalidConfiguration
         }
+    }
+
+    private func rememberSocketDiagnostic(_ socket: XunfeiV2Socket) {
+        guard let diagnostic = socket.connectionDiagnostic, !diagnostic.isEmpty else { return }
+        lock.lock()
+        lastSocketDiagnosticText = diagnostic
+        lock.unlock()
     }
 
     private func mapError(_ error: Error) -> XunfeiV2EngineError {

@@ -11,11 +11,20 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
 
     func testLiveShortEnglishAudioReceivesASRAndTransFrames() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let appId = environmentValue("XUNFEI_V2_APP_ID", in: environment),
-              let apiKey = environmentValue("XUNFEI_V2_API_KEY", in: environment),
-              let apiSecret = environmentValue("XUNFEI_V2_API_SECRET", in: environment),
+        guard let rawAppId = environmentValue("XUNFEI_V2_APP_ID", in: environment),
+              let rawApiKey = environmentValue("XUNFEI_V2_API_KEY", in: environment),
+              let rawApiSecret = environmentValue("XUNFEI_V2_API_SECRET", in: environment),
               let pcmPath = environmentValue("XUNFEI_V2_TEST_PCM_PATH", in: environment) else {
             throw XCTSkip("未提供真实讯飞 V2 凭证/测试音频（XUNFEI_V2_APP_ID / XUNFEI_V2_API_KEY / XUNFEI_V2_API_SECRET / XUNFEI_V2_TEST_PCM_PATH），跳过真实冒烟测试")
+        }
+        let appId = rawAppId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiKey = rawApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apiSecret = rawApiSecret.trimmingCharacters(in: .whitespacesAndNewlines)
+        logDiagnostic("credentials rawAppIdLen=\(rawAppId.count) appIdLen=\(appId.count) rawApiKeyLen=\(rawApiKey.count) apiKeyLen=\(apiKey.count) rawApiSecretLen=\(rawApiSecret.count) apiSecretLen=\(apiSecret.count)")
+        guard !appId.isEmpty, !apiKey.isEmpty, !apiSecret.isEmpty else {
+            logDiagnostic("credentials=emptyAfterTrim")
+            XCTFail("真实凭证去除首尾空白后为空")
+            return
         }
 
         let pcmURL = URL(fileURLWithPath: pcmPath)
@@ -58,24 +67,31 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
             Task { await engine.disconnect() }
         }
 
+        let preflight = await runSameHostHTTPPreflight()
+        logDiagnostic("preflight=\(preflight)")
         logDiagnostic("handshake=connecting pcmBytes=\(pcmData.count)")
         do {
             try await engine.connect()
         } catch let error as XunfeiV2EngineError {
             let summary = redactedErrorSummary(error)
             let transport = engine.lastTransportDiagnostic.map { " transport=\($0)" } ?? ""
-            logDiagnostic("handshake=failure \(summary)\(transport) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")
-            XCTFail("真实握手失败：\(summary)\(transport)。若英文→中文返回额外错误，停止并报告，不切换其他方案。")
+            let socketDiagnostic = engine.lastSocketDiagnostic.map { " socket=\($0)" } ?? ""
+            let handshakeCounts = "handshakeMessages=\(engine.receivedHandshakeMessageCount) ignoredHandshake=\(engine.ignoredHandshakeMessageCount)"
+            logDiagnostic("handshake=failure \(summary)\(transport)\(socketDiagnostic) \(handshakeCounts) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")
+            XCTFail("真实握手失败：\(summary)\(transport)\(socketDiagnostic)。若英文→中文返回额外错误，停止并报告，不切换其他方案。")
             return
         } catch {
-            logDiagnostic("handshake=failure other(redacted) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")
+            let socketDiagnostic = engine.lastSocketDiagnostic.map { " socket=\($0)" } ?? ""
+            let handshakeCounts = "handshakeMessages=\(engine.receivedHandshakeMessageCount) ignoredHandshake=\(engine.ignoredHandshakeMessageCount)"
+            logDiagnostic("handshake=failure other(redacted)\(socketDiagnostic) \(handshakeCounts) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")
             XCTFail("真实握手失败（已脱敏）")
             return
         }
 
         await Task.yield()
         let handshakeState = recorder.states.contains(.listening) ? "listening" : "connected"
-        logDiagnostic("handshake=success state=\(handshakeState)")
+        let successSocketDiagnostic = engine.lastSocketDiagnostic.map { " socket=\($0)" } ?? ""
+        logDiagnostic("handshake=success state=\(handshakeState)\(successSocketDiagnostic)")
 
         var offset = 0
         var sequence: UInt64 = 0
@@ -130,6 +146,38 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
             return value
         }
         return nil
+    }
+
+    /// 模拟器内对同一 host/path 做无凭证 HTTPS GET 预检（覆盖 DNS/TCP/TLS/HTTP），不涉及签名 URL。
+    private func runSameHostHTTPPreflight() async -> String {
+        guard let wssURL = URL(string: XunfeiV2Auth.endpointURLString),
+              var components = URLComponents(url: wssURL, resolvingAgainstBaseURL: false) else {
+            return "invalidEndpoint"
+        }
+        components.scheme = "https"
+        components.query = nil
+        guard let url = components.url else {
+            return "invalidURL"
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 10
+        do {
+            let (_, response) = try await session.data(for: request)
+            if let http = response as? HTTPURLResponse {
+                return "ok httpStatus=\(http.statusCode)"
+            }
+            return "ok httpStatus=nil"
+        } catch let error as URLError {
+            return "failure URLError(\(error.code.rawValue))"
+        } catch {
+            return "failure Error"
+        }
     }
 
     private func redactedErrorSummary(_ error: XunfeiV2EngineError) -> String {

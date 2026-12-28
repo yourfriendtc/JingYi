@@ -206,6 +206,95 @@ final class XunfeiV2TranslationEngineTests: XCTestCase {
         await engine.disconnect()
     }
 
+    func testCredentialsAreTrimmedBeforeSigning() async throws {
+        let socket = FakeXunfeiV2Socket()
+        socket.enqueueText(XunfeiV2SyntheticFixtures.actionStartedOfficial)
+        let factory = FakeXunfeiV2SocketFactory([socket])
+        let pingSleeper = ManualXunfeiV2Sleeper()
+        let clock = FakeXunfeiV2Clock()
+        let paddedAppId = "  test-app-id\n"
+        let paddedAPIKey = "\ttest-api-key "
+        let paddedAPISecret = " test-api-secret\n"
+        let configuration = XunfeiV2EngineConfiguration(
+            appId: paddedAppId,
+            apiKey: paddedAPIKey,
+            apiSecret: paddedAPISecret,
+            handshakeTimeout: 10,
+            finishTimeout: 0
+        )
+        let engine = XunfeiV2TranslationEngine(
+            configuration: configuration,
+            socketFactory: { _ in factory.makeSocket() },
+            uuidProvider: { "test-uuid" },
+            now: { clock.now },
+            pingSleep: { await pingSleeper.sleep($0) },
+            finishSleep: { _ in },
+            jitterProvider: { 0 }
+        )
+        let (recorder, collector) = startCollector(engine)
+        defer {
+            collector.cancel()
+            pingSleeper.releaseAll()
+        }
+
+        try await engine.connect()
+        await waitUntilCondition { recorder.states.contains(.listening) }
+        let url = try XCTUnwrap(socket.connectedURLs.first)
+        let expectedParams = XunfeiV2AuthParams.defaultParams(
+            appId: "test-app-id",
+            accessKeyId: "test-api-key",
+            uuid: "test-uuid",
+            utc: XunfeiV2Auth.utcString(clock.now),
+            lang: "en",
+            targetLang: "cn",
+            codec: "pcm",
+            sampleRate: 16_000,
+            transType: "normal",
+            useTTS: false,
+            transStrategy: nil
+        )
+        let expectedURL = try XunfeiV2Auth.signedURL(
+            params: expectedParams,
+            apiSecret: "test-api-secret"
+        )
+        XCTAssertEqual(url, expectedURL)
+        XCTAssertFalse(url.absoluteString.contains("%0A"))
+        XCTAssertFalse(url.absoluteString.contains("%09"))
+        XCTAssertFalse(url.absoluteString.contains("%20"))
+
+        await engine.disconnect()
+    }
+
+    func testSocketDiagnosticIsCapturedOnHandshakeFailure() async throws {
+        let socket = FakeXunfeiV2Socket()
+        socket.setConnectionDiagnostic("open=false,httpStatus=nil,closeCode=nil,complete=true,URLError(-1001)")
+        socket.enqueueError(URLError(.timedOut))
+        let factory = FakeXunfeiV2SocketFactory([socket])
+        let pingSleeper = ManualXunfeiV2Sleeper()
+        let engine = makeEngine(factory: factory, pingSleeper: pingSleeper)
+        let (_, collector) = startCollector(engine)
+        defer {
+            collector.cancel()
+            pingSleeper.releaseAll()
+        }
+
+        do {
+            try await engine.connect()
+            XCTFail("应超时失败")
+        } catch let error as XunfeiV2EngineError {
+            XCTAssertEqual(error, .transport)
+            XCTAssertEqual(engine.lastTransportDiagnostic, "URLError(-1001)")
+            XCTAssertEqual(
+                engine.lastSocketDiagnostic,
+                "open=false,httpStatus=nil,closeCode=nil,complete=true,URLError(-1001)"
+            )
+            XCTAssertFalse(engine.lastSocketDiagnostic?.contains("?") ?? true)
+            XCTAssertFalse(engine.lastSocketDiagnostic?.contains("signature") ?? true)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
     func testSendsBinaryPCMAt40msCadence() async throws {
         let socket = FakeXunfeiV2Socket()
         socket.enqueueText(XunfeiV2SyntheticFixtures.actionStarted)

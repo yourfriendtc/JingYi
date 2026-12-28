@@ -447,6 +447,15 @@ check(
         "withCheckedThrowingContinuation",
         "try await task.receive()",
         "task.cancel(with: .goingAway, reason: nil)",
+        "URLSessionWebSocketDelegate",
+        "XunfeiV2WebSocketDelegate",
+        "didOpenWithProtocol",
+        "didCloseWith",
+        "didCompleteWithError",
+        "connectionDiagnostic",
+        "httpStatusCode",
+        "closeCode",
+        "delegate: webSocketDelegate",
         "final class XunfeiV2TranslationEngine: SpeechTranslationEngine",
         "func connect() async throws",
         "func push(_ chunk: AudioChunk) async",
@@ -502,6 +511,22 @@ check(
     and "XunfeiV2Auth.percentEncode" not in engine_file,
 )
 check(
+    "XunfeiV2TranslationEngine: redacted handshake/socket diagnostics and trimmed credentials before signing",
+    all(token in engine_file for token in (
+        "var lastSocketDiagnostic: String?",
+        "var receivedHandshakeMessageCount: Int",
+        "var ignoredHandshakeMessageCount: Int",
+        "rememberSocketDiagnostic(socket)",
+        "connectionDiagnostic",
+        "configuration.appId.trimmingCharacters(in: .whitespacesAndNewlines)",
+        "configuration.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)",
+        "configuration.apiSecret.trimmingCharacters(in: .whitespacesAndNewlines)",
+        "handshakeMessageCount += 1",
+        "handshakeIgnoredMessageCount += 1",
+    ))
+    and "absoluteString" not in engine_file,
+)
+check(
     "XunfeiV2EngineError messages avoid server body/sid/secrets and no fallback translation path",
     all(token not in engine_file for token in (
         "XunfeiAuth.signedURL",
@@ -521,6 +546,8 @@ check(
         "testActionEndedDuringHandshakeFailsWithServerCode",
         "testActionEndedDuringListeningFailsWithServerCode",
         "testOfficialHandshakeAndASRTransFramesEmitCaptions",
+        "testCredentialsAreTrimmedBeforeSigning",
+        "testSocketDiagnosticIsCapturedOnHandshakeFailure",
         "testSendsBinaryPCMAt40msCadence",
         "testIdlePingEveryFiveSeconds",
         "testFinishSendsEndMessageAndCloses",
@@ -541,6 +568,8 @@ check(
         "final class FakeXunfeiV2Socket: XunfeiV2Socket",
         "func sendPing() async throws",
         "var pingCount: Int",
+        "var connectionDiagnostic: String?",
+        "func setConnectionDiagnostic",
         "_pingCount += 1",
         "final class FakeXunfeiV2SocketFactory",
         "final class ManualXunfeiV2Sleeper",
@@ -568,7 +597,20 @@ check(
         "extra_func.trans.code == 0",
         "XCTAssertGreaterThanOrEqual(engine.receivedTransFrameCount, 1",
         "不切换方案",
+        "rawAppId",
+        "rawApiKey",
+        "rawApiSecret",
+        "trimmingCharacters(in: .whitespacesAndNewlines)",
+        "credentials rawAppIdLen=",
+        "runSameHostHTTPPreflight",
+        "preflight=",
+        "lastSocketDiagnostic",
+        "socket=",
+        "handshakeMessages=",
+        "ignoredHandshake=",
+        "URLSession(configuration: configuration)",
     ))
+    and "XUNFEI_V2_APP_ID" in live_tests
     and "test-api-key" not in live_tests
     and "test-api-secret" not in live_tests,
 )

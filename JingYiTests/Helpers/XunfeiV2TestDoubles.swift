@@ -13,6 +13,7 @@ final class FakeXunfeiV2Socket: XunfeiV2Socket, @unchecked Sendable {
     private var incoming: [Result<XunfeiV2SocketMessage, Error>] = []
     private var pendingReceive: CheckedContinuation<XunfeiV2SocketMessage, Error>?
     private var _cancelled = false
+    private var _connectionDiagnostic: String?
     private let connectError: Error?
     private let sendError: Error?
 
@@ -49,6 +50,18 @@ final class FakeXunfeiV2Socket: XunfeiV2Socket, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return _cancelCount
+    }
+
+    var connectionDiagnostic: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _connectionDiagnostic
+    }
+
+    func setConnectionDiagnostic(_ value: String?) {
+        lock.lock()
+        _connectionDiagnostic = value
+        lock.unlock()
     }
 
     var receiveCallCount: Int {

@@ -58,3 +58,15 @@
   - `codemagic.yaml` 设置 `OS_ACTIVITY_MODE=disable` 与 `TEST_RUNNER_OS_ACTIVITY_MODE=disable`，并在模拟器内 `simctl spawn launchctl setenv OS_ACTIVITY_MODE disable`，抑制 URLSession OS 日志打印完整签名 URL（第三次日志中 `signature`/`uuid` 泄漏到 OS log）；
   - 新增无凭证的 endpoint reachability probe（DNS/TCP/TLS/HTTP GET 状态）并作为 artifact `ci-logs/xunfei-v2-live-smoke-endpoint-probe.log`，用于区分 Codemagic 网络不可达与协议/鉴权错误。
 - 静态验证：9 个 `verify_static.py` 全部通过（V2 23 项），PyYAML 解析 `codemagic.yaml` 通过（两个 workflow、live smoke 4 个 scripts / 5 个 artifacts）；真实 live smoke 仍未执行，待用户重新触发 `Xunfei V2 Live Smoke` 并回传日志。若返回 `serverError code=35020` 等错误码，停止并报告，不切换方案。
+
+## 第四次 live smoke 与模拟器内握手诊断（2026-12-28）
+
+- 第四次日志确认新解码代码已进入测试（失败位置 `XunfeiV2LiveSmokeTests.swift:68`，`transport=URLError(-1001)`），握手仍约 15 秒超时、`asrFrames=0 transFrames=0`；OS 日志不再出现完整签名 URL。
+- 用户回传 Step 4 probe：`DNS_OK 2`、`TCP_OK 162.128.228.147 0.26s`、`TLS_OK TLSv1.3`、`HTTP_STATUS 37000`，说明 Codemagic 主机到讯飞端点网络可达，普通 HTTP 37000 为正常响应；问题需在模拟器/WebSocket 握手阶段定位。
+- 本轮诊断增强（不切换协议/方案，不修改 `lang=en`/`target_lang=cn`/`codec=pcm`/`use_tts=false`）：
+  - `URLSessionXunfeiV2Socket` 配强引用 `XunfeiV2WebSocketDelegate`，记录 `didOpenWithProtocol` 是否触发、`didCloseWith` close code、`didCompleteWithError` 错误码、`task.response` HTTP 状态码，聚合成脱敏 `connectionDiagnostic`（`open/httpStatus/closeCode/complete/错误码`），绝不输出 URL/query/密钥/close reason；
+  - `XunfeiV2TranslationEngine` 暴露 `lastSocketDiagnostic`、`receivedHandshakeMessageCount`、`ignoredHandshakeMessageCount`，握手失败/成功日志附带；`receiveHandshake` 记录文本/二进制帧与忽略帧计数；
+  - `XunfeiV2LiveSmokeTests` 在连接前执行模拟器内同 host/path 无凭证 HTTPS GET 预检（`preflight=ok httpStatus=37000` 或 `failure URLError(code)`）；
+  - 进入签名前对 AppID/APIKey/APISecret 做首尾空白 trim，live 日志只打印原始/trim 后长度（`credentials rawAppIdLen=... appIdLen=...` 等），不输出内容；
+  - 新增单元测试 `testCredentialsAreTrimmedBeforeSigning`、`testSocketDiagnosticIsCapturedOnHandshakeFailure`；测试方法共 467 个。
+- 静态验证：9 个静态脚本全部通过（V2 24 项、M0 50 项等）；待用户运行新构建并回传 `preflight=`、`socket=open=...,httpStatus=...,closeCode=...,complete=...`、`handshakeMessages=` 等诊断输出。

@@ -47,7 +47,7 @@
 
 ## 4. 提交与 Codemagic 状态
 
-- 本轮修改已提交并推送一次到 `main`（提交信息：`Fix Xunfei V2 UTC format and use protocol-level ping`）；未修改 CI 工作流文件，未轮询 GitHub Actions；真实 key 未进入代码/测试/日志/仓库。
+- 本轮修正已提交并推送至 `main`（提交 `d59884f`，提交信息：`Fix Xunfei V2 UTC format and use protocol-level ping`）；未修改 CI 工作流文件，未轮询 GitHub Actions；真实 key 未进入代码/测试/日志/仓库。
 - **Codemagic 新构建结果：待验证**。请用户手动在 Codemagic 触发 `iOS Simulator Build and Test`（Xcode 16.4、iPad Pro 11-inch (M4) 模拟器），回传含 `Executed … tests` 与 `TEST SUCCEEDED` 的日志；在此之前不声称编译/测试通过。
 
 ## 5. 未验证项（保持）

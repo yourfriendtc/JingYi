@@ -15,7 +15,7 @@
     - 2.6: 更新 `.comate/specs/jingyi-xunfei-v2-adapter/verify_static.py`：移除 `pingMessage` 断言；新增 `func sendPing() async throws`、`task.sendPing`、`try await socket.sendPing()`、fake `pingCount`、wire 无 `pingMessage` 断言；更新测试方法名
     - 2.7: 更新 `README.md` 与 `.comate/specs/jingyi-xunfei-v2-adapter/doc.md`/`summary.md`：空闲 5s 改为 WebSocket 协议级 ping（非业务 JSON），`end` 仍为 `{"end":true}`
 
-- [ ] Task 3: 运行全部静态校验、更新 summary、提交推送并通知 Codemagic
+- [x] Task 3: 运行全部静态校验、更新 summary、提交推送并通知 Codemagic
     - 3.1: 运行全部 8 个静态校验脚本（V2/M4/M3/M2/display/rework/M1/M0），确认 0 失败并记录通过数、测试方法总数与 Swift 文件数
     - 3.2: 编写 `.comate/specs/jingyi-xunfei-v2-fixes/summary.md`：记录修正内容、新 dummy 向量、静态校验结果、未验证项与 Codemagic 状态
     - 3.3: 提交本轮修正并推送一次到 `main`；不修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，不轮询 GitHub Actions；真实 key 不进入代码/测试/日志/仓库

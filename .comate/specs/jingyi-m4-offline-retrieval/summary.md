@@ -77,15 +77,15 @@
 
 ## 5. 提交与 Codemagic 验证状态
 
-- 本轮改动将提交并推送一次到 `main`（提交号见 git log）；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，未轮询。
-- **Codemagic 新构建结果：待验证**（尚未获得包含本轮改动的日志）。需用户手动在 Codemagic 触发 `iOS Simulator Build and Test`，确认 Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器构建通过、383 个测试方法全部通过（日志含 `Executed … tests` 与 `TEST SUCCEEDED`）。在此之前不声称本轮构建通过。
+- 本轮改动提交并推送至 `main`：`8adf66d Add M4 offline knowledge retrieval and disable DeepSeek thinking`、`56f3ea0 Use plain privacy section in knowledge base settings`；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，未轮询。
+- **Codemagic 新构建实际结果（用户提供日志片段，2026-12-28 01:51:47）**：构建与测试运行完成，日志 `Testing started completed`（30.764 秒）与 **`** TEST SUCCEEDED **`**。粘贴片段只含尾部结果行，未包含提交号与 `Executed … tests` 计数行，因此测试计数未在日志中直接看到（静态发现 383 个测试方法、79 个 Swift 文件）。按时间顺序对应最新提交 `56f3ea0`（含 `8adf66d` 的 M3 thinking 修正与 M4 实现）；M3 thinking 修正与 M4 离线阶段已完成真实编译与全量单测；真实 DeepSeek 接口/Key、真实讯飞 V2.0、真机音频、人工视觉验收与 `NLEmbedding` 实际召回仍为待验证。
 
 ## 6. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Codemagic 新构建（M3 thinking disabled + M4，静态发现 383 测试） | **待验证**（等待用户手动触发并回传日志） |
-| Xcode 16.4 编译 M4 新 Swift 代码（`NaturalLanguage`/`UniformTypeIdentifiers`、`@Observable KnowledgeStore`、`PreparedRetriever`、SwiftUI 知识库三视图、RootView 自定义 init） | **待验证**（本轮仅静态校验，未编译） |
+| Codemagic 新构建（M3 thinking disabled + M4，静态发现 383 测试） | **已确认 `** TEST SUCCEEDED **`**（2026-12-28 01:51:47 用户提供日志片段，30.764 秒；粘贴片段未含提交号与 `Executed … tests` 计数行） |
+| Xcode 16.4 编译 M4 新 Swift 代码（`NaturalLanguage`/`UniformTypeIdentifiers`、`@Observable KnowledgeStore`、`PreparedRetriever`、SwiftUI 知识库三视图、RootView 自定义 init） | **已通过**（`56f3ea0` 的 Codemagic 构建与测试 `TEST SUCCEEDED`） |
 | 真实 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`）流式接口、测试连接、thinking disabled 真实行为、401/402/429 真实响应 | **待验证**（无真实 Key；Key 不进代码/测试/日志） |
 | 真实讯飞同声传译 V2.0（endpoint/鉴权/serviceId/参数/响应字段/`sentenceKey`） | **待验证**（真实 adapter 未实现；必须以控制台 V2.0 文档为准，禁止照抄 V1） |
 | 真机音频采集（麦克风权限、`AVAudioConverter`、中断/路由/切后台） | **待验证**（保持） |

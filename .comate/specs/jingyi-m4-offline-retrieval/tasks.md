@@ -52,6 +52,6 @@
     - 11.1: 更新 `README.md`：M3 修正（thinking disabled 覆盖说明，不修改冻结 v1.2 原文）、M4 状态、文件树、Mac 验证步骤（`-showKnowledgeBase` 与测试检索）、测试总数、静态脚本列表、验证矩阵、待验证清单（真实 DeepSeek/讯飞 V2.0/真机音频/人工视觉验收/M5–M6）、里程碑表
     - 11.2: 编写 `.comate/specs/jingyi-m4-offline-retrieval/summary.md`：如实记录修改文件、静态校验结果、未验证项与 Codemagic 状态
 
-- [ ] Task 12: 提交推送并等待 Codemagic 新构建
+- [✓] Task 12: 提交推送并等待 Codemagic 新构建
     - 12.1: 提交本轮改动并推送一次到 `main`；不修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，不轮询 GitHub Actions
-    - 12.2: 告知用户手动在 Codemagic 触发 `iOS Simulator Build and Test` 新构建并回传日志（含 `Executed … tests` 与 `TEST SUCCEEDED`）；获得前标注「Codemagic 新构建结果待验证」，若日志暴露失败则修复、重跑静态校验并再推送一次
+    - 12.2: 告知用户手动在 Codemagic 触发 `iOS Simulator Build and Test` 新构建并回传日志；实际日志片段（2026-12-28 01:51:47，`Testing started completed` 30.764 秒）确认 `** TEST SUCCEEDED **`，已写入 README 与本 summary（粘贴片段未含提交号与 `Executed … tests` 计数行，静态发现 383 个测试方法、79 个 Swift 文件）

@@ -62,6 +62,8 @@ enum AnswerPresentation {
     }
 
     static func hasBody(_ answer: AIAnswer) -> Bool {
-        !answer.chinese.isEmpty || !answer.english.isEmpty
+        let chinese = answer.chinese.trimmingCharacters(in: .whitespacesAndNewlines)
+        let english = answer.english.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !chinese.isEmpty || !english.isEmpty
     }
 }

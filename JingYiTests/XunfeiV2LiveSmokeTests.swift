@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import JingYi
 
@@ -69,6 +70,9 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
 
         let preflight = await runSameHostHTTPPreflight()
         logDiagnostic("preflight=\(preflight)")
+        let rawProbeURL = makeRawProbeSignedURL(appId: appId, apiKey: apiKey, apiSecret: apiSecret)
+        let rawUpgrade = await runRawWebSocketUpgradeProbe(signedURL: rawProbeURL)
+        logDiagnostic("rawUpgrade=\(rawUpgrade)")
         logDiagnostic("handshake=connecting pcmBytes=\(pcmData.count)")
         do {
             try await engine.connect()
@@ -180,6 +184,24 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
         }
     }
 
+    /// 构造与引擎相同参数/签名的 URL，仅用于模拟器内原始 TLS Upgrade 诊断；绝不打印 URL/query。
+    private func makeRawProbeSignedURL(appId: String, apiKey: String, apiSecret: String) -> URL? {
+        let params = XunfeiV2AuthParams.defaultParams(
+            appId: appId,
+            accessKeyId: apiKey,
+            uuid: UUID().uuidString,
+            utc: XunfeiV2Auth.utcString(Date()),
+            lang: "en",
+            targetLang: "cn",
+            codec: "pcm",
+            sampleRate: 16_000,
+            transType: "normal",
+            useTTS: false,
+            transStrategy: nil
+        )
+        return try? XunfeiV2Auth.signedURL(params: params, apiSecret: apiSecret)
+    }
+
     private func redactedErrorSummary(_ error: XunfeiV2EngineError) -> String {
         switch error {
         case .transNotAvailable(let code):
@@ -206,5 +228,195 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
         attachment.name = "xunfei-live-smoke-diagnostics"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+}
+
+private final class RawProbeGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: String?
+
+    func setIfEmpty(_ newValue: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard value == nil else { return false }
+        value = newValue
+        return true
+    }
+
+    var current: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return value ?? ""
+    }
+}
+
+private final class RawProbeBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func append(_ newData: Data) {
+        lock.lock()
+        data.append(newData)
+        lock.unlock()
+    }
+
+    var snapshot: Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
+    }
+}
+
+/// 原始 TLS WebSocket Upgrade 探测：只返回落库的阶段/状态码/标签，不返回 URL、query 或服务端原文。
+private func runRawWebSocketUpgradeProbe(signedURL: URL?) async -> String {
+    guard let signedURL,
+          let components = URLComponents(url: signedURL, resolvingAgainstBaseURL: false),
+          let host = components.host, !host.isEmpty else {
+        return "invalidURL"
+    }
+    let port = UInt16(components.port ?? 443)
+    let path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
+    let pathAndQuery: String
+    if let query = components.percentEncodedQuery, !query.isEmpty {
+        pathAndQuery = path + "?" + query
+    } else {
+        pathAndQuery = path
+    }
+    return await Task.detached(priority: .utility) {
+        blockingRawWebSocketUpgradeProbe(host: host, port: port, pathAndQuery: pathAndQuery)
+    }.value
+}
+
+private func blockingRawWebSocketUpgradeProbe(host: String, port: UInt16, pathAndQuery: String) -> String {
+    guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+        return "invalidPort"
+    }
+    let queue = DispatchQueue(label: "jingyi.xunfei.raw-upgrade-probe")
+    let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tls)
+    defer { connection.cancel() }
+
+    let readyState = RawProbeGate()
+    let readySemaphore = DispatchSemaphore(value: 0)
+    connection.stateUpdateHandler = { state in
+        switch state {
+        case .ready:
+            if readyState.setIfEmpty("ready") { readySemaphore.signal() }
+        case .failed:
+            if readyState.setIfEmpty("failed") { readySemaphore.signal() }
+        case .waiting:
+            if readyState.setIfEmpty("waiting") { readySemaphore.signal() }
+        case .cancelled:
+            if readyState.setIfEmpty("cancelled") { readySemaphore.signal() }
+        default:
+            break
+        }
+    }
+    connection.start(queue: queue)
+    if readySemaphore.wait(timeout: .now() + 10) == .timedOut {
+        return "connect=timeout"
+    }
+    if readyState.current != "ready" {
+        return "connect=\(readyState.current)"
+    }
+
+    let request = [
+        "GET \(pathAndQuery) HTTP/1.1",
+        "Host: \(host)",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        "Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==",
+        "Sec-WebSocket-Version: 13",
+        "",
+        ""
+    ].joined(separator: "\r\n")
+
+    let sendState = RawProbeGate()
+    let sendSemaphore = DispatchSemaphore(value: 0)
+    connection.send(content: Data(request.utf8), completion: .contentProcessed { error in
+        sendState.setIfEmpty(error == nil ? "ok" : "error")
+        sendSemaphore.signal()
+    })
+    if sendSemaphore.wait(timeout: .now() + 5) == .timedOut {
+        return "send=timeout"
+    }
+    if sendState.current != "ok" {
+        return "send=error"
+    }
+
+    let buffer = RawProbeBuffer()
+    let deadline = Date().addingTimeInterval(8)
+    let headerTerminator = Data("\r\n\r\n".utf8)
+    while buffer.snapshot.range(of: headerTerminator) == nil && Date() < deadline {
+        let receiveState = RawProbeGate()
+        let receiveSemaphore = DispatchSemaphore(value: 0)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, isComplete, error in
+            if let data, !data.isEmpty {
+                buffer.append(data)
+            }
+            if error != nil {
+                receiveState.setIfEmpty("error")
+            } else if isComplete {
+                receiveState.setIfEmpty("complete")
+            } else {
+                receiveState.setIfEmpty("data")
+            }
+            receiveSemaphore.signal()
+        }
+        let waitSeconds = max(0.1, min(2.0, deadline.timeIntervalSinceNow))
+        if receiveSemaphore.wait(timeout: .now() + waitSeconds) == .timedOut {
+            return "receive=timeout"
+        }
+        if receiveState.current == "error" {
+            return "receive=error"
+        }
+        if receiveState.current == "complete" {
+            break
+        }
+    }
+
+    let raw = buffer.snapshot
+    guard let headerText = String(data: raw, encoding: .utf8)
+        ?? String(data: raw, encoding: .isoLatin1) else {
+        return "status=unreadable"
+    }
+    let firstLine = headerText.components(separatedBy: "\r\n").first ?? ""
+    let parts = firstLine.split(separator: " ")
+    guard parts.count >= 2 else {
+        return "status=malformed"
+    }
+    let statusCode = parts[1].filter { $0.isNumber }
+    guard !statusCode.isEmpty else {
+        return "status=malformed"
+    }
+    return "status=\(statusCode) label=\(rawProbeStatusLabel(statusCode))"
+}
+
+private func rawProbeStatusLabel(_ code: String) -> String {
+    switch code {
+    case "101": return "switchingProtocols"
+    case "35001": return "authFailed"
+    case "35002": return "insufficientQuota"
+    case "35004": return "appIdNotFound"
+    case "35005": return "appIdDisabled"
+    case "35006": return "concurrentLimitReached"
+    case "35007": return "concurrencyNotConfigured"
+    case "35010": return "accessKeyIdNotFound"
+    case "35013": return "timezoneFormatError"
+    case "35014": return "timestampSkewTooLarge"
+    case "35015": return "paramEmpty"
+    case "35016": return "paramFormatError"
+    case "35017": return "accessKeyIdMismatch"
+    case "35019": return "accessSourceNotAllowed"
+    case "35020": return "languageUnsupported"
+    case "35021": return "sourceInfoTooLong"
+    case "35022": return "asrQuotaExceeded"
+    case "35030": return "signatureExpired"
+    case "35031": return "accountExpired"
+    case "35032": return "noTranslationPermission"
+    case "35033": return "noTTSPermission"
+    case "35099": return "unknownError"
+    case "37000": return "parameterWrong"
+    case "100002": return "signatureError"
+    default: return "other"
     }
 }

@@ -70,3 +70,13 @@
   - 进入签名前对 AppID/APIKey/APISecret 做首尾空白 trim，live 日志只打印原始/trim 后长度（`credentials rawAppIdLen=... appIdLen=...` 等），不输出内容；
   - 新增单元测试 `testCredentialsAreTrimmedBeforeSigning`、`testSocketDiagnosticIsCapturedOnHandshakeFailure`；测试方法共 467 个。
 - 静态验证：9 个静态脚本全部通过（V2 24 项、M0 50 项等）；待用户运行新构建并回传 `preflight=`、`socket=open=...,httpStatus=...,closeCode=...,complete=...`、`handshakeMessages=` 等诊断输出。
+
+## 第五次 live smoke 与原始 TLS Upgrade 探测（2026-12-28）
+
+- 第五次日志确认编译通过、凭证 trim 无变化（`rawAppIdLen=8 appIdLen=8 rawApiKeyLen=32 apiKeyLen=32 rawApiSecretLen=32 apiSecretLen=32`）；`preflight=ok httpStatus=0`；握手失败诊断 `transport=URLError(-1001)`、`socket=open=false,httpStatus=nil,closeCode=nil,complete=true,URLError(-1001)`、`handshakeMessages=0 ignoredHandshake=0`。
+- 结论：模拟器内普通 HTTPS 到同一 host 可达（preflight ok），但 `URLSessionWebSocketTask` Upgrade 阶段未触发 `didOpen`、无 HTTP 状态、15 秒超时；不是语言/凭证 trim 问题。
+- 本地无凭证探测证实讯飞服务端把鉴权/参数错误编码为非标准 HTTP 状态行（例如 `HTTP/1.1 37000`、`HTTP/1.1 35010`，附 `error:` 响应头），`URLSession` 会将 `37000` 解析为 `httpStatus=0`（WebSocket 任务则挂起至 -1001），因此 `URLSession` 无法给出真实错误码。
+- 本轮新增：
+  - `XunfeiV2LiveSmokeTests` 导入 Apple `Network` 框架，在模拟器内用原始 TLS `NWConnection` 发送同 host/path、同参数签名的 WebSocket Upgrade 请求，只解析并输出首行状态码与本地映射标签：`rawUpgrade=status=<code> label=<label>`（覆盖 101/350xx/37000/100002 等），绝不打印 URL/query/header 原文/密钥；
+  - 9 个静态脚本的 import 白名单加入 `Network`；V2 脚本增加 rawUpgrade 静态断言；测试方法仍为 467 个，9 个脚本全部通过。
+- 待用户运行新构建并回传 `rawUpgrade=` 行；若返回 35001/100002/35020/35032/35002 等，按对应错误处理，不切换方案。

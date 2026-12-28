@@ -193,7 +193,7 @@ forbidden_symbols = [
 found_symbols = [s for s in forbidden_symbols if s in sources_text]
 check("no audio playback/TTS/output symbols in sources", not found_symbols, repr(found_symbols))
 imports = re.findall(r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_]*)", sources_text)
-allowed_imports = {"SwiftUI", "XCTest", "Foundation", "CryptoKit", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"}
+allowed_imports = {"SwiftUI", "XCTest", "Foundation", "CryptoKit", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit", "Network"}
 check("only allowed Apple imports in M0 sources", set(imports) <= allowed_imports, f"imports={sorted(set(imports))}")
 check("no @main business model yet (placeholder only)", sources_text.count("@main") == 1)
 secret_patterns = [r"sk-[A-Za-z0-9]{8,}", r"api_secret\s*[:=]\s*['\"][^'\"]+['\"]", r"\bAPISecret\s*=\s*\"[^\"]+\"", r"\bapiKey\s*[:=]\s*\"[^\"]+\""]

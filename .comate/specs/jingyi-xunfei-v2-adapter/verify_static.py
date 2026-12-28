@@ -197,7 +197,7 @@ check("all Swift files pass delimiter/string/comment structure scan", not scan_e
 # ---------------------------------------------------------------- 3. audits
 allowed_imports = {
     "Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation",
-    "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"
+    "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit", "Network"
 }
 bad_imports: list[str] = []
 for path in swift_files:
@@ -609,8 +609,16 @@ check(
         "handshakeMessages=",
         "ignoredHandshake=",
         "URLSession(configuration: configuration)",
+        "rawUpgrade=",
+        "runRawWebSocketUpgradeProbe",
+        "blockingRawWebSocketUpgradeProbe",
+        "Sec-WebSocket-Key",
+        "rawProbeStatusLabel",
+        "NWConnection",
+        "import Network",
     ))
     and "XUNFEI_V2_APP_ID" in live_tests
+    and "absoluteString" not in live_tests
     and "test-api-key" not in live_tests
     and "test-api-secret" not in live_tests,
 )

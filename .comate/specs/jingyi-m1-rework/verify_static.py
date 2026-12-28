@@ -203,7 +203,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 3. import / silent / secret audits
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit", "Network"}
 bad_imports: list[str] = []
 for path in swift_files:
     for match in re.finditer(r"(?m)^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", read(path)):

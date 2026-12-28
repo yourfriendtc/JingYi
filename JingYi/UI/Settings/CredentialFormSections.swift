@@ -20,6 +20,9 @@ struct XunfeiCredentialsFormSection: View {
                 .autocorrectionDisabled()
             SecureField("APIKey", text: binding(\.xunfeiAPIKey))
             SecureField("APISecret", text: binding(\.xunfeiAPISecret))
+            Text("点测试连接后，请立即对麦克风用英文说一句话")
+                .font(.footnote)
+                .foregroundStyle(DisplayStyle.ink)
             Button("测试连接") {
                 Task { await model.runXunfeiTest(requestMicrophone: allowsMicrophonePrompt) }
             }

@@ -950,3 +950,5 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
         return .transport
     }
 }
+
+extension XunfeiV2TranslationEngine: XunfeiConnectionDiagnosticsProviding {}

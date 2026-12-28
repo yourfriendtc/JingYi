@@ -186,7 +186,7 @@ final class FakeIdleTimerController: IdleTimerControlling {
     }
 }
 
-final class FakeSpeechTranslationEngine: SpeechTranslationEngine {
+final class FakeSpeechTranslationEngine: SpeechTranslationEngine, XunfeiConnectionDiagnosticsProviding {
     let events: AsyncStream<TranslationEngineEvent>
     private let continuation: AsyncStream<TranslationEngineEvent>.Continuation
 
@@ -195,6 +195,8 @@ final class FakeSpeechTranslationEngine: SpeechTranslationEngine {
     private(set) var finishCount = 0
     private(set) var disconnectCount = 0
     private(set) var pushedChunks: [AudioChunk] = []
+    var receivedASRFrameCount = 0
+    var receivedTransFrameCount = 0
     var connectError: Error?
     var onConnect: (() -> Void)?
     var onPush: ((AudioChunk) -> Void)?

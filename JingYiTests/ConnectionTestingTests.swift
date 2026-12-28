@@ -188,10 +188,72 @@ final class ConnectionTestingTests: XCTestCase {
 
         let result = await tester.test(credentials: makeXunfeiCredentials(), requestMicrophone: false)
         XCTAssertFalse(result.success)
-        XCTAssertEqual(result.message, "测试超时：未收到翻译结果")
+        XCTAssertEqual(
+            result.message,
+            "测试超时：未收到翻译结果（ASR 帧数 0，trans 帧数 0，英文片段 无，中文片段 无）"
+        )
         XCTAssertEqual(audio.stopCount, 1)
         XCTAssertEqual(engine.finishCount, 1)
         XCTAssertEqual(engine.disconnectCount, 1)
+    }
+
+    func testXunfeiTesterTimeoutDiagnosticsReportCountsAndFragments() async {
+        let engine = FakeSpeechTranslationEngine()
+        engine.receivedASRFrameCount = 3
+        engine.receivedTransFrameCount = 1
+        engine.onConnect = {
+            engine.send(.caption(CaptionSnapshot(english: "Hello", chinese: "", isFinal: false)))
+            engine.send(.caption(CaptionSnapshot(english: "", chinese: "你好", isFinal: false)))
+        }
+        let factory = RecordingEngineFactory(engine: engine)
+        let audio = FakeAudioChunkSource()
+        let permission = FakeMicrophonePermissionProvider(status: .granted)
+        let tester = makeXunfeiTester(
+            engine: engine,
+            factory: factory,
+            audio: audio,
+            permission: permission,
+            translationTimeout: 0.05
+        )
+        let credentials = makeXunfeiCredentials()
+
+        let result = await tester.test(credentials: credentials, requestMicrophone: false)
+        XCTAssertFalse(result.success, "英文与中文分属不同 caption 时不得判定成功")
+        XCTAssertTrue(result.message.contains("测试超时：未收到翻译结果"))
+        XCTAssertTrue(result.message.contains("ASR 帧数 3"))
+        XCTAssertTrue(result.message.contains("trans 帧数 1"))
+        XCTAssertTrue(result.message.contains("英文片段 有"))
+        XCTAssertTrue(result.message.contains("中文片段 有"))
+        XCTAssertFalse(result.message.contains(credentials.appId))
+        XCTAssertFalse(result.message.contains(credentials.apiKey))
+        XCTAssertFalse(result.message.contains(credentials.apiSecret))
+        XCTAssertFalse(result.message.contains("signature="))
+    }
+
+    func testXunfeiTesterDefaultDurationsAreSixSecondsCaptureAndFifteenSecondsTimeout() async {
+        let engine = FakeSpeechTranslationEngine()
+        let factory = RecordingEngineFactory(engine: engine)
+        let audio = FakeAudioChunkSource()
+        let permission = FakeMicrophonePermissionProvider(status: .granted)
+        let sleeper = ConnectionTestingRecordingSleeper()
+        let tester = XunfeiConnectionTester(
+            engineFactory: factory.make,
+            audio: audio,
+            microphonePermission: permission,
+            sleep: { await sleeper.sleep($0) }
+        )
+
+        let result = await tester.test(credentials: makeXunfeiCredentials(), requestMicrophone: false)
+        XCTAssertFalse(result.success)
+        let calls = sleeper.calls
+        XCTAssertEqual(calls.first, 6.0, "默认采集时长应为 6 秒")
+        let pollCalls = Array(calls.dropFirst())
+        XCTAssertFalse(pollCalls.isEmpty)
+        XCTAssertTrue(pollCalls.allSatisfy { abs($0 - 0.1) < 0.0001 })
+        let totalPoll = pollCalls.reduce(0, +)
+        XCTAssertGreaterThanOrEqual(totalPoll, 14.999, "默认翻译等待应达到 15 秒")
+        XCTAssertLessThanOrEqual(totalPoll, 15.101)
+        XCTAssertTrue(result.message.contains("ASR 帧数 0"))
     }
 
     func testXunfeiTesterRequestsPermissionOnlyWhenAllowedAndHandlesDenied() async {
@@ -303,5 +365,23 @@ final class ConnectionTestingTests: XCTestCase {
         let llmResult = await llmTester.test(configuration: config)
         XCTAssertFalse(llmResult.success)
         XCTAssertFalse(llmResult.message.contains(config.apiKey))
+    }
+}
+
+private final class ConnectionTestingRecordingSleeper: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls: [TimeInterval] = []
+
+    var calls: [TimeInterval] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _calls
+    }
+
+    func sleep(_ seconds: TimeInterval) async {
+        lock.lock()
+        _calls.append(seconds)
+        lock.unlock()
+        await Task.yield()
     }
 }

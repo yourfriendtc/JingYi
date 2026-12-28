@@ -90,13 +90,21 @@ protocol XunfeiConnectionTesting: AnyObject {
     func test(credentials: XunfeiCredentials, requestMicrophone: Bool) async -> ConnectionTestResult
 }
 
+/// 讯飞 V2 引擎的脱敏帧计数诊断能力；测试连接超时时只读取计数，不接触原始响应/密钥/URL。
+protocol XunfeiConnectionDiagnosticsProviding: AnyObject {
+    var receivedASRFrameCount: Int { get }
+    var receivedTransFrameCount: Int { get }
+}
+
 @MainActor
 private final class XunfeiConnectionProbe {
     var receivedBilingualCaption = false
+    var sawEnglishFragment = false
+    var sawChineseFragment = false
     var failureMessage: String?
 }
 
-/// 讯飞 V2 测试连接：握手成功 → 采集约 2 秒麦克风音频推给引擎 → 等待同时含英文与中文的 `.caption`。
+/// 讯飞 V2 测试连接：握手成功 → 采集约 6 秒麦克风音频推给引擎 → 最多等待 15 秒同时含英文与中文的 `.caption`。
 /// 不切换其他方案，不读取/打印完整 query、密钥或原始响应；测试可注入假引擎/假音频/假权限。
 @MainActor
 final class XunfeiConnectionTester: XunfeiConnectionTesting {
@@ -112,8 +120,8 @@ final class XunfeiConnectionTester: XunfeiConnectionTesting {
         engineFactory: @escaping (XunfeiV2EngineConfiguration) -> SpeechTranslationEngine,
         audio: AudioChunkSource,
         microphonePermission: MicrophonePermissionProviding,
-        captureDuration: TimeInterval = 2.0,
-        translationTimeout: TimeInterval = 6.0,
+        captureDuration: TimeInterval = 6.0,
+        translationTimeout: TimeInterval = 15.0,
         pollInterval: TimeInterval = 0.1,
         sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
             guard seconds > 0 else { return }
@@ -159,6 +167,12 @@ final class XunfeiConnectionTester: XunfeiConnectionTesting {
                 case .caption(let snapshot):
                     let hasEnglish = !snapshot.english.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     let hasChinese = !snapshot.chinese.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if hasEnglish {
+                        probe.sawEnglishFragment = true
+                    }
+                    if hasChinese {
+                        probe.sawChineseFragment = true
+                    }
                     if hasEnglish && hasChinese {
                         probe.receivedBilingualCaption = true
                         return
@@ -220,7 +234,17 @@ final class XunfeiConnectionTester: XunfeiConnectionTesting {
         if probe.receivedBilingualCaption {
             return .success("测试成功：已收到识别/翻译结果")
         }
-        return .failure("测试超时：未收到翻译结果")
+        let frameCounts = Self.frameCounts(from: engine)
+        let english = probe.sawEnglishFragment ? "有" : "无"
+        let chinese = probe.sawChineseFragment ? "有" : "无"
+        return .failure("测试超时：未收到翻译结果（ASR 帧数 \(frameCounts.asr)，trans 帧数 \(frameCounts.trans)，英文片段 \(english)，中文片段 \(chinese)）")
+    }
+
+    private static func frameCounts(from engine: SpeechTranslationEngine) -> (asr: Int, trans: Int) {
+        guard let diagnostics = engine as? XunfeiConnectionDiagnosticsProviding else {
+            return (0, 0)
+        }
+        return (diagnostics.receivedASRFrameCount, diagnostics.receivedTransFrameCount)
     }
 
     private static func sanitizedMessage(for error: Error, fallback: String) -> String {

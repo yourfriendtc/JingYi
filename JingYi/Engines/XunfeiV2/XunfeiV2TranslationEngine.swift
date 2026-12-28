@@ -179,7 +179,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
         configuration: XunfeiV2EngineConfiguration,
         socketFactory: ((URL) -> XunfeiV2Socket)? = nil,
         uuidProvider: @escaping () -> String = { UUID().uuidString },
-        now: @escaping @Sendable () -> Date = Date.init,
+        now: @escaping @Sendable () -> Date = { Date() },
         audioSleep: @escaping @Sendable (TimeInterval) async -> Void = XunfeiV2TranslationEngine.defaultSleep,
         pingSleep: @escaping @Sendable (TimeInterval) async -> Void = XunfeiV2TranslationEngine.defaultSleep,
         reconnectSleep: @escaping @Sendable (TimeInterval) async -> Void = XunfeiV2TranslationEngine.defaultSleep,

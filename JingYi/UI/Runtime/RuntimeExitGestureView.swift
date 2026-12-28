@@ -84,6 +84,7 @@ private struct FourFingerLongPressView: UIViewRepresentable {
             self.onTrigger = onTrigger
         }
 
+        @MainActor
         @objc func handle(_ recognizer: UILongPressGestureRecognizer) {
             if recognizer.state == .began {
                 onTrigger()

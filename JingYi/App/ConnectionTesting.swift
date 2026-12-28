@@ -100,16 +100,6 @@ private final class XunfeiConnectionProbe {
 /// 不切换其他方案，不读取/打印完整 query、密钥或原始响应；测试可注入假引擎/假音频/假权限。
 @MainActor
 final class XunfeiConnectionTester: XunfeiConnectionTesting {
-    static let defaultCaptureDuration: TimeInterval = 2.0
-    static let defaultTranslationTimeout: TimeInterval = 6.0
-    static let defaultPollInterval: TimeInterval = 0.1
-
-    static let defaultSleep: @Sendable (TimeInterval) async -> Void = { seconds in
-        guard seconds > 0 else { return }
-        let nanoseconds = UInt64(seconds * 1_000_000_000)
-        try? await Task.sleep(nanoseconds: nanoseconds)
-    }
-
     private let engineFactory: (XunfeiV2EngineConfiguration) -> SpeechTranslationEngine
     private let audio: AudioChunkSource
     private let microphonePermission: MicrophonePermissionProviding
@@ -122,10 +112,14 @@ final class XunfeiConnectionTester: XunfeiConnectionTesting {
         engineFactory: @escaping (XunfeiV2EngineConfiguration) -> SpeechTranslationEngine,
         audio: AudioChunkSource,
         microphonePermission: MicrophonePermissionProviding,
-        captureDuration: TimeInterval = XunfeiConnectionTester.defaultCaptureDuration,
-        translationTimeout: TimeInterval = XunfeiConnectionTester.defaultTranslationTimeout,
-        pollInterval: TimeInterval = XunfeiConnectionTester.defaultPollInterval,
-        sleep: @escaping @Sendable (TimeInterval) async -> Void = XunfeiConnectionTester.defaultSleep
+        captureDuration: TimeInterval = 2.0,
+        translationTimeout: TimeInterval = 6.0,
+        pollInterval: TimeInterval = 0.1,
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
+            guard seconds > 0 else { return }
+            let nanoseconds = UInt64(seconds * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+        }
     ) {
         self.engineFactory = engineFactory
         self.audio = audio

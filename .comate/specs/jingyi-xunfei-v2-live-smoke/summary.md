@@ -20,3 +20,10 @@
 - `python` + PyYAML 解析 `codemagic.yaml` 成功：`ios-simulator-test` 与 `xunfei-v2-live-smoke` 两个 workflow；新 workflow 的 groups/xcode/instance_type/scripts/artifacts 符合要求。
 - 静态校验：V2 23 项通过、M5 40 项通过、M0 50 项通过；全仓 461 测试方法、108 Swift 文件（未新增 Swift 测试方法）。
 - 真实 live smoke **未执行**：需用户在 Codemagic 创建变量组 `xunfei_live` 后手动 Start new build → 选择 `Xunfei V2 Live Smoke`；结果待用户回传日志。若返回 35020/35032/35002 或没有 trans 帧，停止并报告，不切换方案。
+
+## 首次 Codemagic 构建失败与修复（2026-12-28，用户回传日志）
+
+- 日志显示 `JingYiTests`/App target 编译失败：`JingYi/App/AppModel.swift:509:56: error: cannot convert value of type 'any Error' to expected argument type 'LLMConfigurationError'`（`catch` 未绑定具体错误类型就传给 `LLMClientError.mapConfigurationError`）；测试未运行（`Testing failed: Testing cancelled because the build failed` / `** TEST FAILED **`）。因此 live smoke 的握手/ASR/trans 结果尚未产生。
+- 修复：`saveLLMConfiguration()` 改为 `catch let error as LLMConfigurationError` 后调用 `mapConfigurationError`，其他错误映射为 `LLMClientError.configuration("AI 服务地址格式无效")`。
+- 同时清理日志中的新代码 Swift 6 警告：`ConnectionTesting.swift` 移除 `@MainActor` 类上的静态默认值引用（默认参数改为字面量/内联 sleep 闭包）；`RuntimeExitGestureView.Coordinator.handle` 标注 `@MainActor`；`XunfeiV2TranslationEngine` 默认 `now` 改为 `{ Date() }`。既有 `NSLock` async 警告暂未重构（非本轮编译失败原因）。
+- 静态校验重新运行 9 个脚本全部通过（461 测试方法、108 Swift 文件）；需用户重新在 Codemagic 触发 `Xunfei V2 Live Smoke` 并回传日志。

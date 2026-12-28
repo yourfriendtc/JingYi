@@ -399,8 +399,8 @@ check(
     all(token in conn_file for token in (
         "protocol XunfeiConnectionTesting: AnyObject",
         "final class XunfeiConnectionTester: XunfeiConnectionTesting",
-        "defaultCaptureDuration: TimeInterval = 2.0",
-        "defaultTranslationTimeout: TimeInterval = 6.0",
+        "captureDuration: TimeInterval = 2.0",
+        "translationTimeout: TimeInterval = 6.0",
         "try await engine.connect()",
         "try audio.start()",
         "audio.stop()",

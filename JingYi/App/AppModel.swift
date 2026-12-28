@@ -505,8 +505,10 @@ final class AppModel {
         }
         do {
             _ = try LLMURLNormalizer.chatCompletionsURL(from: configuration.baseURL, allowInsecureHTTP: false)
-        } catch {
+        } catch let error as LLMConfigurationError {
             throw LLMClientError.mapConfigurationError(error)
+        } catch {
+            throw LLMClientError.configuration("AI 服务地址格式无效")
         }
         try keychain.saveLLMAPIKey(configuration.apiKey)
         try configStore.update { config in

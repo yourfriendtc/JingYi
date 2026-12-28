@@ -191,6 +191,17 @@ final class FakeIdleTimerController: IdleTimerControlling {
     }
 }
 
+@MainActor
+final class FakeAppTerminator: AppTerminating {
+    private(set) var terminateCount = 0
+    var onTerminate: (() -> Void)?
+
+    func terminate() {
+        terminateCount += 1
+        onTerminate?()
+    }
+}
+
 final class FakeSpeechTranslationEngine: SpeechTranslationEngine, XunfeiConnectionDiagnosticsProviding {
     let events: AsyncStream<TranslationEngineEvent>
     private let continuation: AsyncStream<TranslationEngineEvent>.Continuation

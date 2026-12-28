@@ -65,6 +65,9 @@ struct RootView: View {
                         displaySettings: model.displaySettings,
                         onExitRequested: {
                             Task { await model.showSettingsFromRuntime() }
+                        },
+                        onTerminateRequested: {
+                            Task { await model.exitApplication() }
                         }
                     )
                 } else {

@@ -1,45 +1,33 @@
 import SwiftUI
 
-/// 右栏：AI 回答（docs/01 §3.3）。只显示最近 3 条可见回答；
+/// 右栏：AI 回答（docs/01 §3.3，2026-12-28 真机确认修改）。
+/// 固定从顶部展示当前最新一条可见回答；流式更新时原地增长文字，不自动滚动；
+/// 过长时允许用户手动滑动查看，但 App 不自动滚动。
 /// 来源标签（`备课资料` / `备课资料 + AI 补充` / `AI 综合回答`）、`（已暂停）` 小字、中文回答、English answer、错误行；
-/// 字号统一来自 `DisplayStyle` × `fontScale`；自动换行不截断、不可手动滚动、始终自动滚到底部；无任何控件。
+/// 字号统一来自 `DisplayStyle` × `fontScale`；自动换行不截断；无任何控件。
 @MainActor
 struct AIAnswerColumn: View {
     let answers: [AIAnswer]
     let scale: Double
 
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 28) {
-                    ForEach(Array(answers.enumerated()), id: \.element.id) { _, answer in
-                        answerCard(answer)
-                    }
-                    Color.clear
-                        .frame(height: 1)
-                        .id("answer-bottom-anchor")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 36)
-                .padding(.top, 64)
-                .padding(.bottom, 56)
-            }
-            .scrollDisabled(true)
-            .onChange(of: answers) { _, _ in
-                guard !answers.isEmpty else { return }
-                scrollToBottom(proxy)
-            }
-            .onChange(of: scale) { _, _ in
-                guard !answers.isEmpty else { return }
-                scrollToBottom(proxy)
-            }
-        }
+    private var latestAnswer: AIAnswer? {
+        answers.last
     }
 
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        withAnimation(.easeOut(duration: 0.12)) {
-            proxy.scrollTo("answer-bottom-anchor", anchor: .bottom)
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let answer = latestAnswer {
+                    answerCard(answer)
+                        .id(answer.id)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 36)
+            .padding(.top, 64)
+            .padding(.bottom, 56)
         }
+        .id(latestAnswer?.id)
     }
 
     private func answerCard(_ answer: AIAnswer) -> some View {

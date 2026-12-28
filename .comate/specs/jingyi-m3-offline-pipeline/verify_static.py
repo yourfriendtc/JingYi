@@ -552,11 +552,17 @@ check(
     and caption_file.count("fixedSize(horizontal: false, vertical: true)") >= 3,
 )
 check(
-    "AIAnswerColumn: labels/paused/error + answer font roles + shared scale + wrap + auto-scroll",
+    "AIAnswerColumn: labels/paused/error + answer font roles + shared scale + wrap + latest-at-top without auto-scroll",
     all(token in answer_file for token in (
         "struct AIAnswerColumn: View",
         "let answers: [AIAnswer]",
         "let scale: Double",
+        "private var latestAnswer: AIAnswer?",
+        "answers.last",
+        "ScrollView(.vertical, showsIndicators: true)",
+        "answerCard(answer)",
+        ".id(answer.id)",
+        ".id(latestAnswer?.id)",
         "AnswerPresentation.sourceLabel(mode: answer.mode, sourceTitles: answer.sourceTitles)",
         "AnswerPresentation.pausedSuffix(for: answer)",
         "AnswerPresentation.errorText(for: answer)",
@@ -564,16 +570,18 @@ check(
         "DisplayStyle.font(for: .status, scale: scale)",
         "DisplayStyle.font(for: .chineseAnswer, scale: scale)",
         "DisplayStyle.font(for: .englishAnswer, scale: scale)",
-        ".scrollDisabled(true)",
-        ".onChange(of: scale)",
-        'proxy.scrollTo("answer-bottom-anchor", anchor: .bottom)',
     ))
+    and "ScrollViewReader" not in answer_file
+    and "scrollToBottom" not in answer_file
+    and "answer-bottom-anchor" not in answer_file
+    and ".scrollDisabled" not in answer_file
+    and ".onChange" not in answer_file
     and answer_file.count("fixedSize(horizontal: false, vertical: true)") >= 4
     and answer_file.count("lineLimit") == 1
     and ".lineLimit(1)" in answer_file,
 )
 check(
-    "SubtitleStageView: two-column landscape/portrait layout, shared fontScale, demo label, hidden system UI",
+    "SubtitleStageView: two-column landscape/portrait layout (55/45, 50/50), shared fontScale, demo label, hidden system UI",
     all(token in view_file for token in (
         "let coordinator: AutoSessionCoordinator",
         "let displaySettings: DisplaySettingsStore",
@@ -584,6 +592,8 @@ check(
         "VStack(alignment: .leading, spacing: 0)",
         "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale)",
         "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale)",
+        "geometry.size.width * 0.55",
+        "geometry.size.height * 0.50",
         'Text("演示模式")',
         ".statusBarHidden(true)",
         ".persistentSystemOverlays(.hidden)",

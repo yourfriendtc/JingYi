@@ -42,6 +42,19 @@ final class SystemIdleTimerController: IdleTimerControlling {
     }
 }
 
+/// 进程终止抽象：默认实现调用 `exit(0)`；单元测试注入假实现，禁止在测试中真正退出。
+@MainActor
+protocol AppTerminating: AnyObject {
+    func terminate()
+}
+
+@MainActor
+final class SystemAppTerminator: AppTerminating {
+    func terminate() {
+        exit(0)
+    }
+}
+
 @MainActor
 enum SystemSettingsURL {
     static var settingsURLString: String {

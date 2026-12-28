@@ -381,20 +381,22 @@ check(
     )),
 )
 check(
-    "runtime stage/columns have no hardcoded 30/32/26/25 sizes and keep wrap / no truncation / auto-scroll",
+    "runtime stage/columns have no hardcoded 30/32/26/25 sizes and keep wrap / no truncation / caption auto-scroll / answer manual-only scroll",
     all(token not in text for text in (view_file, caption_file, answer_file) for token in ("size: 30", "size: 32", "size: 26", "size: 25"))
     and "lineLimit" not in view_file
     and "lineLimit" not in caption_file
     and answer_file.count("lineLimit") == 1
     and ".lineLimit(1)" in answer_file
     and ".scrollDisabled(true)" in caption_file
-    and ".scrollDisabled(true)" in answer_file
+    and ".scrollDisabled" not in answer_file
     and ".onChange(of: scale)" in caption_file
-    and ".onChange(of: scale)" in answer_file
+    and ".onChange" not in answer_file
+    and "ScrollView(.vertical, showsIndicators: true)" in answer_file
+    and "ScrollViewReader" not in answer_file
+    and "scrollToBottom" not in answer_file
     and caption_file.count("fixedSize(horizontal: false, vertical: true)") >= 3
     and answer_file.count("fixedSize(horizontal: false, vertical: true)") >= 4
-    and 'proxy.scrollTo("caption-bottom-anchor", anchor: .bottom)' in caption_file
-    and 'proxy.scrollTo("answer-bottom-anchor", anchor: .bottom)' in answer_file,
+    and 'proxy.scrollTo("caption-bottom-anchor", anchor: .bottom)' in caption_file,
 )
 
 # ---------------------------------------------------------------- 8. RootView assertions

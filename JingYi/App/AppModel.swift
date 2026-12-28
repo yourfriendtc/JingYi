@@ -86,6 +86,7 @@ final class AppModel {
     @ObservationIgnored private let audioCapture: AudioChunkSource
     @ObservationIgnored private let microphonePermission: MicrophonePermissionProviding
     @ObservationIgnored private let idleTimer: IdleTimerControlling
+    @ObservationIgnored private let appTerminator: AppTerminating
     @ObservationIgnored private let engineFactory: (XunfeiV2EngineConfiguration) -> SpeechTranslationEngine
     @ObservationIgnored private let llmClientFactory: (LLMConfiguration) -> LLMClient
     @ObservationIgnored private let xunfeiTester: XunfeiConnectionTesting
@@ -131,6 +132,7 @@ final class AppModel {
         audioCapture: AudioChunkSource? = nil,
         microphonePermission: MicrophonePermissionProviding? = nil,
         idleTimer: IdleTimerControlling? = nil,
+        appTerminator: AppTerminating? = nil,
         engineFactory: @escaping (XunfeiV2EngineConfiguration) -> SpeechTranslationEngine = { configuration in
             XunfeiV2TranslationEngine(configuration: configuration)
         },
@@ -158,6 +160,7 @@ final class AppModel {
         self.audioCapture = resolvedAudio
         self.microphonePermission = resolvedPermission
         self.idleTimer = idleTimer ?? SystemIdleTimerController()
+        self.appTerminator = appTerminator ?? SystemAppTerminator()
         self.engineFactory = engineFactory
         self.llmClientFactory = llmClientFactory
         self.xunfeiTester = xunfeiTester ?? XunfeiConnectionTester(
@@ -636,25 +639,6 @@ final class AppModel {
             policy: config.policy
         )
 
-        if let coordinator = coordinator,
-           let activeConfig = activeRuntimeConfig,
-           activeConfig == snapshot,
-           coordinator.isRunning {
-            mode = .runtime
-            idleTimer.setIdleTimerDisabled(true)
-            if coordinator.isSuspended {
-                isInBackground = false
-                try? audioCapture.resumeIfSuspended()
-                if let engine = engine {
-                    startRuntimeTasksIfNeeded(engine: engine)
-                }
-                await coordinator.resumeIfNeeded()
-            } else if let engine = engine {
-                startRuntimeTasksIfNeeded(engine: engine)
-            }
-            return
-        }
-
         await stopRuntimeComponents()
 
         mode = .runtime
@@ -699,11 +683,17 @@ final class AppModel {
                 if let coordinator = coordinator {
                     idleTimer.setIdleTimerDisabled(true)
                     if coordinator.isSuspended {
-                        try? audioCapture.resumeIfSuspended()
-                        if let engine = engine {
-                            startRuntimeTasksIfNeeded(engine: engine)
+                        do {
+                            try audioCapture.resumeIfSuspended()
+                            isInBackground = false
+                            if let engine = engine {
+                                startRuntimeTasksIfNeeded(engine: engine)
+                            }
+                            await coordinator.resumeIfNeeded()
+                        } catch {
+                            let message = (error as? LocalizedError)?.errorDescription ?? "麦克风恢复失败"
+                            coordinator.setAudioNotice(message)
                         }
-                        await coordinator.resumeIfNeeded()
                     } else if !coordinator.isRunning {
                         await enterRuntime()
                     }
@@ -725,11 +715,7 @@ final class AppModel {
 
     func showSettingsFromRuntime() async {
         guard mode == .runtime else { return }
-        await suspendRuntimeForBackground()
-        chunkTask?.cancel()
-        chunkTask = nil
-        audioEventTask?.cancel()
-        audioEventTask = nil
+        await stopRuntimeComponents()
         mode = .settings
         idleTimer.setIdleTimerDisabled(false)
         refreshMicrophoneStatus()
@@ -769,6 +755,13 @@ final class AppModel {
     func resetCurrentSession() {
         coordinator?.resetSession()
         settingsNotice = "已清空当前会话"
+    }
+
+    /// 停止麦克风与讯飞/LLM 相关任务、恢复自动锁屏后再终止进程；终止动作可注入。
+    func exitApplication() async {
+        await stopRuntimeComponents()
+        idleTimer.setIdleTimerDisabled(false)
+        appTerminator.terminate()
     }
 
     // MARK: - Runtime helpers
@@ -823,9 +816,14 @@ final class AppModel {
             await coordinator.suspendForBackground()
             coordinator.setAudioNotice("音频中断，正在恢复…")
         case .resumed:
-            try? audioCapture.resumeIfSuspended()
-            coordinator.setAudioNotice(nil)
-            await coordinator.resumeIfNeeded()
+            do {
+                try audioCapture.resumeIfSuspended()
+                coordinator.setAudioNotice(nil)
+                await coordinator.resumeIfNeeded()
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription ?? "麦克风恢复失败"
+                coordinator.setAudioNotice(message)
+            }
         case .routeChanged, .mediaServicesReset:
             await coordinator.reconnectEngineForAudioChange()
         case .state:

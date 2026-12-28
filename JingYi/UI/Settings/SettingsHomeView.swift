@@ -6,6 +6,7 @@ struct SettingsHomeView: View {
     let model: AppModel
     @Environment(\.openURL) private var openURL
     @State private var showClearKeysAlert = false
+    @State private var showExitAppAlert = false
 
     var body: some View {
         NavigationStack {
@@ -93,6 +94,17 @@ struct SettingsHomeView: View {
                 Section {
                     Button("清除全部密钥", role: .destructive) {
                         showClearKeysAlert = true
+                    }
+                    Button("退出程序", role: .destructive) {
+                        showExitAppAlert = true
+                    }
+                    .alert("退出程序？", isPresented: $showExitAppAlert) {
+                        Button("取消", role: .cancel) {}
+                        Button("退出程序", role: .destructive) {
+                            Task { await model.exitApplication() }
+                        }
+                    } message: {
+                        Text("将先停止麦克风录音与讯飞/AI 任务、恢复自动锁屏，再直接终止 App 进程。")
                     }
                 }
             }

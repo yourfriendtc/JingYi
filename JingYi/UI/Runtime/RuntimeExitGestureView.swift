@@ -14,11 +14,12 @@ struct RuntimeExitGestureView: View {
     }
 }
 
-/// 退出字幕确认遮罩：「暂停字幕并进入设置？」/「继续字幕」/「退出并进入设置」。
+/// 退出字幕确认遮罩：「暂停字幕并进入设置？」/「继续字幕」/「退出并进入设置」/「退出程序」。
 @MainActor
 struct RuntimeExitConfirmationOverlay: View {
     let onContinue: () -> Void
     let onExit: () -> Void
+    let onTerminate: () -> Void
 
     var body: some View {
         ZStack {
@@ -28,7 +29,7 @@ struct RuntimeExitConfirmationOverlay: View {
                 Text("暂停字幕并进入设置？")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(DisplayStyle.ink)
-                Text("确认后会暂停麦克风、断开讯飞并进入设置；可随时点击「开始全自动字幕」返回。")
+                Text("确认后会暂停麦克风、断开讯飞并进入设置；可随时点击「开始全自动字幕」返回。「退出程序」会先停止录音与连接，再直接终止 App。")
                     .font(.body)
                     .foregroundStyle(DisplayStyle.ink.opacity(0.7))
                     .multilineTextAlignment(.center)
@@ -41,6 +42,11 @@ struct RuntimeExitConfirmationOverlay: View {
                         onExit()
                     }
                     .buttonStyle(.borderedProminent)
+                    Button("退出程序") {
+                        onTerminate()
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
                 }
             }
             .padding(32)

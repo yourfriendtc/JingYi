@@ -377,6 +377,9 @@ check(
         "final class SystemMicrophonePermissionProvider: MicrophonePermissionProviding",
         "protocol IdleTimerControlling: AnyObject",
         "final class SystemIdleTimerController: IdleTimerControlling",
+        "protocol AppTerminating: AnyObject",
+        "final class SystemAppTerminator: AppTerminating",
+        "exit(0)",
         "UIApplication.shared.isIdleTimerDisabled = disabled",
         "enum SystemSettingsURL",
         "UIApplication.openSettingsURLString",
@@ -512,6 +515,7 @@ check(
         "func enterRuntime() async",
         "func handleScenePhase(_ phase: AppScenePhase) async",
         "func showSettingsFromRuntime() async",
+        "func exitApplication() async",
         "func clearAllCredentials() async",
         "func resetCurrentSession()",
         "audioCapture.start()",
@@ -523,6 +527,7 @@ check(
         "setAudioNotice(\"音频中断，正在恢复…\")",
         "setIdleTimerDisabled(true)",
         "setIdleTimerDisabled(false)",
+        "appTerminator.terminate()",
         "AudioCaptureService(",
         "AudioCaptureConfiguration(inputGain:",
         "AudioInputGainControlling",
@@ -533,6 +538,7 @@ check(
         "setupCompleted = true",
         "setupCompleted = false",
     ))
+    and "try? audioCapture.resumeIfSuspended()" not in model_file
     and "URLSession" not in model_file
     and "UIApplication" not in model_file
     and "print(" not in model_file,
@@ -571,9 +577,11 @@ check(
         "testIdleTimerEnabledOnlyInRuntime",
         "testAudioInterruptionSetsNoticeAndResumes",
         "testAudioRouteChangeReconnectsEngineWithoutClearingCaptions",
-        "testShowSettingsFromRuntimeSuspendsAndReturnsResumeOrRebuild",
+        "testShowSettingsFromRuntimeStopsComponentsAndRestartRebuildsAndEmitsCaptions",
+        "testAudioResumeErrorsAreSurfacedInsteadOfSwallowed",
         "testClearAllCredentialsDeletesKeysResetsSetupCompletedAndReturnsToSetup",
         "testResetCurrentSessionClearsCaptionsAndAnswersOnly",
+        "testExitApplicationStopsAudioEngineAndTasksBeforeTerminating",
     )),
 )
 coord_tests = read(ROOT / "JingYiTests/AutoSessionCoordinatorTests.swift")
@@ -680,6 +688,10 @@ check(
         "清除全部密钥",
         "清除全部密钥？",
         "model.clearAllCredentials()",
+        "showExitAppAlert",
+        'Button("退出程序", role: .destructive)',
+        'alert("退出程序？"',
+        "model.exitApplication()",
     )),
 )
 xunfei_settings = read(ROOT / "JingYi/UI/Settings/XunfeiSettingsView.swift")
@@ -711,6 +723,8 @@ check(
     and all(token in usage_view for token in (
         "退出字幕与进入设置",
         "四指长按屏幕任意位置约 2.5 秒",
+        "退出程序",
+        "该自行退出方式仅适合个人侧载使用，不适合 App Store 上架",
         "引导式访问与专注模式",
         "建议打开「专注模式」并开启「引导式访问」锁定静译",
         "已知限制",
@@ -755,6 +769,7 @@ check(
         "let coordinator: AutoSessionCoordinator",
         "let displaySettings: DisplaySettingsStore",
         "var onExitRequested: () -> Void = {}",
+        "var onTerminateRequested: () -> Void = {}",
         "@State private var showExitConfirmation = false",
         'Button("退出字幕")',
         "frame(minWidth: 44, minHeight: 44)",
@@ -764,6 +779,10 @@ check(
         ".allowsHitTesting(!showExitConfirmation)",
         "RuntimeExitConfirmationOverlay(",
         "onExitRequested()",
+        "onTerminate:",
+        "onTerminateRequested()",
+        "geometry.size.width * 0.55",
+        "geometry.size.height * 0.50",
         ".statusBarHidden(true)",
         ".persistentSystemOverlays(.hidden)",
         "await coordinator.start()",
@@ -785,8 +804,10 @@ check(
         "暂停字幕并进入设置？",
         'Button("继续字幕")',
         'Button("退出并进入设置")',
+        'Button("退出程序")',
         "onContinue()",
         "onExit()",
+        "onTerminate()",
         "onTrigger()",
     ))
     and "width: 64" not in gesture_view
@@ -803,7 +824,9 @@ check(
         "SettingsHomeView(model: model)",
         "SubtitleStageView(",
         "onExitRequested",
+        "onTerminateRequested",
         "showSettingsFromRuntime",
+        "exitApplication",
         "AppScenePhase(phase)",
         "await model.bootstrap()",
         "-showDemoStage",
@@ -897,9 +920,11 @@ REQUIRED_TEST_METHODS = {
         "testIdleTimerEnabledOnlyInRuntime",
         "testAudioInterruptionSetsNoticeAndResumes",
         "testAudioRouteChangeReconnectsEngineWithoutClearingCaptions",
-        "testShowSettingsFromRuntimeSuspendsAndReturnsResumeOrRebuild",
+        "testShowSettingsFromRuntimeStopsComponentsAndRestartRebuildsAndEmitsCaptions",
+        "testAudioResumeErrorsAreSurfacedInsteadOfSwallowed",
         "testClearAllCredentialsDeletesKeysResetsSetupCompletedAndReturnsToSetup",
         "testResetCurrentSessionClearsCaptionsAndAnswersOnly",
+        "testExitApplicationStopsAudioEngineAndTasksBeforeTerminating",
     ],
     "JingYiTests/AutoSessionCoordinatorTests.swift": [
         "testAudioNoticeOverridesRuntimeNoticeUntilCleared",

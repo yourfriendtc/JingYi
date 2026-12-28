@@ -10,6 +10,7 @@ private final class AppModelHarness {
     let audio: FakeAudioChunkSource
     let permission: FakeMicrophonePermissionProvider
     let idleTimer: FakeIdleTimerController
+    let terminator: FakeAppTerminator
     let engineFactory: RebuildingEngineFactory
     let llmClient: FakeLLMClient
     let llmFactory: RecordingLLMClientFactory
@@ -63,6 +64,7 @@ private final class AppModelHarness {
         let audioLocal = FakeAudioChunkSource()
         let permissionLocal = FakeMicrophonePermissionProvider(status: micStatus)
         let idleTimerLocal = FakeIdleTimerController()
+        let appTerminatorLocal = FakeAppTerminator()
         let engineFactoryLocal = RebuildingEngineFactory()
         let llmClientLocal = FakeLLMClient()
         let llmFactoryLocal = RecordingLLMClientFactory(client: llmClientLocal)
@@ -85,6 +87,7 @@ private final class AppModelHarness {
             audioCapture: audioLocal,
             microphonePermission: permissionLocal,
             idleTimer: idleTimerLocal,
+            appTerminator: appTerminatorLocal,
             engineFactory: engineFactoryLocal.make,
             llmClientFactory: llmFactoryLocal.make,
             xunfeiTester: xunfeiTesterLocal,
@@ -98,6 +101,7 @@ private final class AppModelHarness {
         self.audio = audioLocal
         self.permission = permissionLocal
         self.idleTimer = idleTimerLocal
+        self.terminator = appTerminatorLocal
         self.engineFactory = engineFactoryLocal
         self.llmClient = llmClientLocal
         self.llmFactory = llmFactoryLocal
@@ -497,40 +501,71 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(h.model.coordinator?.captions.first?.english, "Hello")
     }
 
-    func testShowSettingsFromRuntimeSuspendsAndReturnsResumeOrRebuild() async {
+    func testShowSettingsFromRuntimeStopsComponentsAndRestartRebuildsAndEmitsCaptions() async {
         let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
         defer { h.cleanup() }
         await h.model.bootstrap()
         await waitForRuntime(h.model)
         let firstEngine = h.engineFactory.engines[0]
         let firstCoordinator = h.model.coordinator
+        let stopsBeforeSettings = h.audio.stopCount
+        let startsBeforeSettings = h.audio.startCount
 
         await h.model.showSettingsFromRuntime()
         XCTAssertEqual(h.model.mode, .settings)
-        XCTAssertEqual(h.audio.suspendCount, 1)
-        XCTAssertEqual(firstCoordinator?.isSuspended, true)
-        XCTAssertEqual(firstEngine.finishCount, 1)
+        XCTAssertEqual(h.audio.stopCount, stopsBeforeSettings + 1)
+        XCTAssertEqual(firstEngine.disconnectCount, 1)
+        XCTAssertEqual(firstCoordinator?.isRunning, false)
+        XCTAssertNil(h.model.coordinator)
         XCTAssertEqual(h.idleTimer.current, false)
+        XCTAssertEqual(h.audio.resumeCount, 0)
 
         await h.model.enterRuntime()
+        await waitUntilCondition {
+            h.model.mode == .runtime &&
+            h.engineFactory.engines.count == 2 &&
+            h.engineFactory.engines[1].connectCount >= 1 &&
+            h.model.coordinator != nil &&
+            h.model.coordinator?.isRunning == true
+        }
+        let secondEngine = h.engineFactory.engines[1]
+        let secondCoordinator = h.model.coordinator
+        XCTAssertTrue(secondCoordinator !== firstCoordinator)
+        XCTAssertEqual(h.audio.startCount, startsBeforeSettings + 1)
+        XCTAssertEqual(h.audio.resumeCount, 0)
+        XCTAssertGreaterThanOrEqual(h.audio.stopCount, stopsBeforeSettings + 1)
+        XCTAssertEqual(secondEngine.disconnectCount, 0)
+
+        h.audio.emit(chunk: makeM5AudioChunk(sequence: 42))
+        await waitUntilCondition { secondEngine.pushCount >= 1 }
+        XCTAssertEqual(secondEngine.pushedChunks.first?.sequence, 42)
+
+        secondEngine.send(.caption(CaptionSnapshot(id: UUID(), english: "After restart", chinese: "重启后", isFinal: true)))
+        await waitUntilCondition { h.model.coordinator?.captions.first?.english == "After restart" }
+        XCTAssertEqual(h.model.coordinator?.captions.count, 1)
+    }
+
+    func testAudioResumeErrorsAreSurfacedInsteadOfSwallowed() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
         await waitForRuntime(h.model)
-        XCTAssertEqual(h.engineFactory.engines.count, 1)
+        let engine = h.engineFactory.engines[0]
+
+        await h.model.handleScenePhase(.background)
+        h.audio.resumeError = AudioCaptureError.engineStartFailed
+        await h.model.handleScenePhase(.active)
+        XCTAssertEqual(h.model.mode, .runtime)
         XCTAssertEqual(h.audio.resumeCount, 1)
-        XCTAssertEqual(firstEngine.connectCount, 2)
-        XCTAssertEqual(h.model.coordinator?.isSuspended, false)
+        XCTAssertEqual(engine.connectCount, 1)
+        XCTAssertEqual(h.model.coordinator?.isSuspended, true)
+        XCTAssertEqual(h.model.coordinator?.audioNotice, "音频引擎启动失败")
 
-        await h.model.showSettingsFromRuntime()
-        try? h.model.updatePolicy(AutoAnswerPolicy(
-            statementFlushDelay: 3.0,
-            maxParagraphDuration: 30,
-            maxParagraphChars: 1200,
-            contextCount: 4
-        ))
-        await h.model.enterRuntime()
-        await waitForRuntime(h.model)
-        XCTAssertEqual(h.engineFactory.engines.count, 2)
-        XCTAssertEqual(h.audio.startCount, 2)
-        XCTAssertTrue(h.model.coordinator !== firstCoordinator)
+        h.audio.emit(event: .resumed)
+        await waitUntilCondition { h.audio.resumeCount == 2 }
+        XCTAssertEqual(engine.connectCount, 1)
+        XCTAssertEqual(h.model.coordinator?.isSuspended, true)
+        XCTAssertEqual(h.model.coordinator?.audioNotice, "音频引擎启动失败")
     }
 
     func testClearAllCredentialsDeletesKeysResetsSetupCompletedAndReturnsToSetup() async {
@@ -567,5 +602,40 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(h.backend.storedCount, 4)
         XCTAssertTrue(h.configStore.config.setupCompleted)
         XCTAssertEqual(h.model.mode, .runtime)
+    }
+
+    func testExitApplicationStopsAudioEngineAndTasksBeforeTerminating() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        let engine = h.engineFactory.engines[0]
+        let coordinator = h.model.coordinator
+
+        var observedStopCount = -1
+        var observedDisconnectCount = -1
+        var observedCoordinatorNil = false
+        var observedCoordinatorStopped = false
+        var observedIdleTimer: Bool?
+        h.terminator.onTerminate = {
+            observedStopCount = h.audio.stopCount
+            observedDisconnectCount = engine.disconnectCount
+            observedCoordinatorNil = h.model.coordinator == nil
+            observedCoordinatorStopped = coordinator?.isRunning == false
+            observedIdleTimer = h.idleTimer.current
+        }
+
+        await h.model.exitApplication()
+
+        XCTAssertEqual(h.terminator.terminateCount, 1)
+        XCTAssertGreaterThanOrEqual(observedStopCount, 1)
+        XCTAssertEqual(observedDisconnectCount, 1)
+        XCTAssertTrue(observedCoordinatorNil)
+        XCTAssertTrue(observedCoordinatorStopped)
+        XCTAssertEqual(observedIdleTimer, false)
+        XCTAssertEqual(h.audio.stopCount, observedStopCount)
+        XCTAssertEqual(engine.disconnectCount, 1)
+        XCTAssertEqual(h.idleTimer.current, false)
+        XCTAssertNil(h.model.coordinator)
     }
 }

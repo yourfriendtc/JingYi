@@ -141,9 +141,17 @@ final class AppModel {
         llmTester: LLMConnectionTesting? = nil,
         now: @escaping () -> Date = Date.init
     ) {
-        let resolvedAudio = audioCapture ?? AudioCaptureService()
+        let resolvedConfigStore = configStore ?? AppConfigStore()
+        let resolvedAudio: AudioChunkSource
+        if let audioCapture {
+            resolvedAudio = audioCapture
+        } else {
+            resolvedAudio = AudioCaptureService(
+                configuration: AudioCaptureConfiguration(inputGain: resolvedConfigStore.config.audio.inputGain)
+            )
+        }
         let resolvedPermission = microphonePermission ?? SystemMicrophonePermissionProvider()
-        self.configStore = configStore ?? AppConfigStore()
+        self.configStore = resolvedConfigStore
         self.keychain = keychain
         self.knowledgeStore = knowledgeStore ?? KnowledgeStore()
         self.displaySettings = displaySettings ?? DisplaySettingsStore()
@@ -159,9 +167,14 @@ final class AppModel {
         )
         self.llmTester = llmTester ?? LLMConnectionTester(clientFactory: llmClientFactory)
         self.now = now
+        (resolvedAudio as? AudioInputGainControlling)?.setInputGain(resolvedConfigStore.config.audio.inputGain)
     }
 
     // MARK: - Derived state
+
+    var audioInputGain: Double {
+        configStore.config.audio.inputGain
+    }
 
     var currentXunfeiCredentials: XunfeiCredentials {
         XunfeiCredentials(
@@ -539,6 +552,17 @@ final class AppModel {
     func updatePolicy(_ policy: AutoAnswerPolicy) throws {
         let sanitized = AppConfig.sanitized(AppConfig(policy: policy)).policy
         try configStore.update { $0.policy = sanitized }
+    }
+
+    func setAudioInputGain(_ gain: Double) {
+        let clamped = AudioCaptureConfiguration.clampInputGain(gain)
+        do {
+            try configStore.update { $0.audio.inputGain = clamped }
+            (audioCapture as? AudioInputGainControlling)?.setInputGain(clamped)
+            settingsNotice = nil
+        } catch {
+            settingsNotice = "麦克风灵敏度保存失败，请稍后重试"
+        }
     }
 
     func requestMicrophonePermission() async {

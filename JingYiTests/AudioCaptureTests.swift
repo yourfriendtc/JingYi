@@ -23,6 +23,82 @@ final class AudioCaptureTests: XCTestCase {
         XCTAssertEqual(Array(data), [0xFE, 0xFF, 0x02, 0x01, 0x00, 0x80, 0xFF, 0x7F])
     }
 
+    // MARK: - Input gain
+
+    func testPCM16GainProcessorAmplifiesQuietSamplesAndSaturatesWithoutOverflow() {
+        let quiet: [Int16] = [-100, -10, 0, 10, 100]
+        XCTAssertEqual(PCM16GainProcessor.apply(quiet, gain: 2.0), [-200, -20, 0, 20, 200])
+        XCTAssertEqual(PCM16GainProcessor.apply(quiet, gain: 2.5), [-250, -25, 0, 25, 250])
+
+        let extremes: [Int16] = [Int16.min, Int16.max, 20_000, -20_000]
+        XCTAssertEqual(
+            PCM16GainProcessor.apply(extremes, gain: 4.0),
+            [Int16.min, Int16.max, Int16.max, Int16.min]
+        )
+        XCTAssertEqual(PCM16GainProcessor.apply(extremes, gain: 1.0), extremes)
+    }
+
+    func testPCM16GainProcessorClampsBoundsAndInvalidValues() {
+        XCTAssertEqual(PCM16GainProcessor.clamp(-5), 1.0)
+        XCTAssertEqual(PCM16GainProcessor.clamp(0.5), 1.0)
+        XCTAssertEqual(PCM16GainProcessor.clamp(9), 4.0)
+        XCTAssertEqual(PCM16GainProcessor.clamp(.nan), 2.0)
+        XCTAssertEqual(PCM16GainProcessor.clamp(.infinity), 2.0)
+        XCTAssertEqual(PCM16GainProcessor.clamp(-Double.infinity), 2.0)
+
+        XCTAssertEqual(AudioCaptureConfiguration.default.inputGain, 2.0)
+        XCTAssertEqual(AudioCaptureConfiguration(inputGain: 0.2).effectiveInputGain, 1.0)
+        XCTAssertEqual(AudioCaptureConfiguration(inputGain: 99).effectiveInputGain, 4.0)
+        XCTAssertEqual(AudioCaptureConfiguration(inputGain: .nan).effectiveInputGain, 2.0)
+    }
+
+    func testAudioCaptureServiceClampsInputGain() {
+        let service = AudioCaptureService(configuration: AudioCaptureConfiguration(inputGain: 99))
+        XCTAssertEqual(service.currentInputGain, 4.0)
+
+        service.setInputGain(0.1)
+        XCTAssertEqual(service.currentInputGain, 1.0)
+
+        service.setInputGain(.nan)
+        XCTAssertEqual(service.currentInputGain, 2.0)
+
+        service.setInputGain(3.2)
+        XCTAssertEqual(service.currentInputGain, 3.2)
+    }
+
+    func testAudioConversionPipelineAppliesInputGainBeforeChunking() throws {
+        let format = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatInt16,
+            sampleRate: 16_000,
+            channels: 1,
+            interleaved: true
+        ))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(
+            pcmFormat: format,
+            frameCapacity: AudioChunk.samplesPerChunk
+        ))
+        buffer.frameLength = AudioChunk.samplesPerChunk
+        let channel = try XCTUnwrap(buffer.int16ChannelData?[0])
+        for index in 0..<Int(AudioChunk.samplesPerChunk) {
+            channel[index] = 100
+        }
+
+        let pipeline = try XCTUnwrap(AudioConversionPipeline(
+            inputFormat: format,
+            targetSampleRate: 16_000,
+            inputGain: 2.0
+        ))
+        let chunks = pipeline.convert(buffer, capturedAt: t0)
+        XCTAssertEqual(chunks.count, 1)
+        XCTAssertEqual(chunks[0].sequence, 0)
+        XCTAssertEqual(chunks[0].pcm16kLE.count, AudioChunk.bytesPerChunk)
+        let bytes = Array(chunks[0].pcm16kLE)
+        XCTAssertEqual(bytes[0], 0xC8) // 100 × 2.0 = 200
+        XCTAssertEqual(bytes[1], 0x00)
+        XCTAssertEqual(bytes[1_278], 0xC8)
+        XCTAssertEqual(bytes[1_279], 0x00)
+    }
+
     // MARK: - PCM16Chunker
 
     func testPCM16ChunkerSplitsSingleChunkWithSequenceZero() {
@@ -122,6 +198,8 @@ final class AudioCaptureTests: XCTestCase {
         XCTAssertEqual(config.ioBufferDuration, 0.04, accuracy: 0.0001)
         XCTAssertEqual(config.tapBufferSize, 1024)
         XCTAssertEqual(config.maxBufferedChunks, 50)
+        XCTAssertEqual(config.inputGain, 2.0)
+        XCTAssertEqual(config.effectiveInputGain, 2.0)
         XCTAssertEqual(config.sessionCategory.rawValue, AVAudioSession.Category.playAndRecord.rawValue)
         XCTAssertEqual(config.sessionMode.rawValue, AVAudioSession.Mode.default.rawValue)
         XCTAssertTrue(config.sessionOptions.contains(.mixWithOthers))

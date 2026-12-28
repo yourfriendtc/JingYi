@@ -98,7 +98,7 @@ final class FakeKeychainBackend: KeychainBackend {
     }
 }
 
-final class FakeAudioChunkSource: AudioChunkSource {
+final class FakeAudioChunkSource: AudioChunkSource, AudioInputGainControlling {
     let chunks: AsyncStream<AudioChunk>
     let events: AsyncStream<AudioCaptureEvent>
     private let chunkContinuation: AsyncStream<AudioChunk>.Continuation
@@ -108,6 +108,7 @@ final class FakeAudioChunkSource: AudioChunkSource {
     private(set) var stopCount = 0
     private(set) var suspendCount = 0
     private(set) var resumeCount = 0
+    private(set) var appliedInputGains: [Double] = []
     var startError: Error?
     var resumeError: Error?
 
@@ -148,6 +149,10 @@ final class FakeAudioChunkSource: AudioChunkSource {
 
     func emit(event: AudioCaptureEvent) {
         eventContinuation.yield(event)
+    }
+
+    func setInputGain(_ gain: Double) {
+        appliedInputGains.append(gain)
     }
 }
 

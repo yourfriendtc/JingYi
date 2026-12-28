@@ -252,10 +252,43 @@ check("secret audit: no secret-like literals in app sources", not secret_hits, r
 # ---------------------------------------------------------------- 4. implementation assertions
 chunk_file = read(ROOT / "JingYi/Audio/AudioChunk.swift")
 check("AudioChunk constants and PCM16Chunker API", all(token in chunk_file for token in ("samplesPerChunk: Int = 640", "bytesPerChunk: Int = 1_280", "struct PCM16Chunker", "func append(_ samples: [Int16]", "flushRemainderByZeroPadding", "pcm16LEData", "littleEndian")))
+check(
+    "PCM16GainProcessor: bounded 1.0-4.0x conservative default 2.0x + saturation clamp",
+    all(token in chunk_file for token in (
+        "enum PCM16GainProcessor",
+        "static let minInputGain: Double = 1.0",
+        "static let maxInputGain: Double = 4.0",
+        "static let defaultInputGain: Double = 2.0",
+        "static func clamp(_ gain: Double) -> Double",
+        "guard gain.isFinite else { return defaultInputGain }",
+        "static func apply(_ samples: [Int16], gain: Double) -> [Int16]",
+        "if scaled >= Double(Int16.max)",
+        "return Int16.max",
+        "if scaled <= Double(Int16.min)",
+        "return Int16.min",
+    )),
+)
 
 capture_file = read(ROOT / "JingYi/Audio/AudioCaptureService.swift")
 check("capture config is capture-only .playAndRecord without defaultToSpeaker", all(token in capture_file for token in (".playAndRecord", ".mixWithOthers", ".allowBluetoothHFP", "sessionOptions")) and ".defaultToSpeaker" not in capture_file)
 check("capture uses input tap + AVAudioConverter to 16k PCM16", all(token in capture_file for token in ("AVAudioEngine", "inputNode", "installTap(onBus: 0", "AVAudioConverter", ".pcmFormatInt16", "16_000", "PCM16Chunker", "copyBuffer")))
+check(
+    "capture inputGain config 2.0x default + clamped AudioConversionPipeline before PCM16Chunker",
+    all(token in capture_file for token in (
+        "protocol AudioInputGainControlling: AnyObject",
+        "static let defaultInputGain: Double = PCM16GainProcessor.defaultInputGain",
+        "var inputGain: Double = PCM16GainProcessor.defaultInputGain",
+        "var effectiveInputGain: Double",
+        "static func clampInputGain(_ gain: Double) -> Double",
+        "func setInputGain(_ gain: Double)",
+        "var currentInputGain: Double",
+        "inputGainProvider: @escaping () -> Double",
+        "PCM16GainProcessor.apply(samples, gain: inputGainProvider())",
+        "chunker.append(amplified, capturedAt: capturedAt)",
+        "final class AudioConversionPipeline",
+    ))
+    and ".defaultToSpeaker" not in capture_file,
+)
 check("capture handles interruption/route/reset/background", all(token in capture_file for token in ("interruptionNotification", "routeChangeNotification", "mediaServicesWereResetNotification", "suspendForBackground", "resumeIfSuspended", "removeTap")))
 check("capture permission denied does not prompt at runtime", "MicrophonePermission.currentStatus() == .granted" in capture_file and "requestRecordPermission" not in capture_file)
 
@@ -351,7 +384,9 @@ REQUIRED_TESTS = {
     "JingYiTests/AudioCaptureTests.swift": [
         "testAudioChunkConstants", "testPCM16ChunkLittleEndianEncoding", "testPCM16ChunkerSplitsSingleChunkWithSequenceZero",
         "testPCM16ChunkerAccumulatesAcrossAppendsAndIncrementsSequence", "testPCM16ChunkerKeepsRemainderAndZeroPadsOnFlush",
-        "testPCM16ChunkerResetClearsPendingAndSequence", "testAudioCaptureConfigurationIsCaptureOnly",
+        "testPCM16ChunkerResetClearsPendingAndSequence", "testPCM16GainProcessorAmplifiesQuietSamplesAndSaturatesWithoutOverflow",
+        "testPCM16GainProcessorClampsBoundsAndInvalidValues", "testAudioCaptureServiceClampsInputGain",
+        "testAudioConversionPipelineAppliesInputGainBeforeChunking", "testAudioCaptureConfigurationIsCaptureOnly",
         "testAudioCaptureServiceInitialStateIsIdle", "testAudioCaptureErrorDescriptionsAreNonEmptyChinese",
     ],
     "JingYiTests/MockTranslationEngineTests.swift": [

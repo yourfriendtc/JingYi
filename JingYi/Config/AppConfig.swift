@@ -9,6 +9,30 @@ enum AppConfigError: Error, Equatable, LocalizedError {
     }
 }
 
+/// 麦克风音频配置（非机密）：inputGain 默认 2.0x，范围 1.0–4.0x。
+struct AudioConfig: Codable, Equatable, Sendable {
+    var inputGain: Double
+
+    init(inputGain: Double = PCM16GainProcessor.defaultInputGain) {
+        self.inputGain = PCM16GainProcessor.clamp(inputGain)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case inputGain
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let raw: Double?
+        do {
+            raw = try container.decodeIfPresent(Double.self, forKey: .inputGain)
+        } catch {
+            raw = nil
+        }
+        self.inputGain = PCM16GainProcessor.clamp(raw ?? PCM16GainProcessor.defaultInputGain)
+    }
+}
+
 /// 非机密配置（docs/02 §9.2）：不包含任何密钥；凭证只在 Keychain。
 struct AppConfig: Codable, Equatable, Sendable {
     var schemaVersion: Int = 1
@@ -19,6 +43,7 @@ struct AppConfig: Codable, Equatable, Sendable {
     var policy: AutoAnswerPolicy = AutoAnswerPolicy()
     var autoAnswerQuestions: Bool = true
     var autoAnswerStatements: Bool = true
+    var audio: AudioConfig = AudioConfig()
 
     init(
         schemaVersion: Int = 1,
@@ -28,7 +53,8 @@ struct AppConfig: Codable, Equatable, Sendable {
         llmModel: String = LLMConfiguration.defaultModel,
         policy: AutoAnswerPolicy = AutoAnswerPolicy(),
         autoAnswerQuestions: Bool = true,
-        autoAnswerStatements: Bool = true
+        autoAnswerStatements: Bool = true,
+        audio: AudioConfig = AudioConfig()
     ) {
         self.schemaVersion = schemaVersion
         self.setupCompleted = setupCompleted
@@ -38,6 +64,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         self.policy = policy
         self.autoAnswerQuestions = autoAnswerQuestions
         self.autoAnswerStatements = autoAnswerStatements
+        self.audio = audio
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -49,9 +76,10 @@ struct AppConfig: Codable, Equatable, Sendable {
         case policy
         case autoAnswerQuestions
         case autoAnswerStatements
+        case audio
     }
 
-    /// 旧/缺字段 JSON 使用默认值；policy 非法值回退/clamp；绝不崩溃。
+    /// 旧/缺字段 JSON 使用默认值；policy/audio 非法值回退/clamp；绝不崩溃。
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decoded = AppConfig(
@@ -62,7 +90,8 @@ struct AppConfig: Codable, Equatable, Sendable {
             llmModel: try container.decodeIfPresent(String.self, forKey: .llmModel) ?? LLMConfiguration.defaultModel,
             policy: try container.decodeIfPresent(AutoAnswerPolicy.self, forKey: .policy) ?? AutoAnswerPolicy(),
             autoAnswerQuestions: try container.decodeIfPresent(Bool.self, forKey: .autoAnswerQuestions) ?? true,
-            autoAnswerStatements: try container.decodeIfPresent(Bool.self, forKey: .autoAnswerStatements) ?? true
+            autoAnswerStatements: try container.decodeIfPresent(Bool.self, forKey: .autoAnswerStatements) ?? true,
+            audio: try container.decodeIfPresent(AudioConfig.self, forKey: .audio) ?? AudioConfig()
         )
         self = AppConfig.sanitized(decoded)
     }
@@ -77,6 +106,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         try container.encode(policy, forKey: .policy)
         try container.encode(autoAnswerQuestions, forKey: .autoAnswerQuestions)
         try container.encode(autoAnswerStatements, forKey: .autoAnswerStatements)
+        try container.encode(audio, forKey: .audio)
     }
 
     static func sanitized(_ config: AppConfig) -> AppConfig {
@@ -100,6 +130,7 @@ struct AppConfig: Codable, Equatable, Sendable {
             maxParagraphChars: clampInt(policy.maxParagraphChars, min: 200, max: 3000, fallback: 900),
             contextCount: clampInt(policy.contextCount, min: 1, max: 10, fallback: 4)
         )
+        result.audio = AudioConfig(inputGain: result.audio.inputGain)
         return result
     }
 

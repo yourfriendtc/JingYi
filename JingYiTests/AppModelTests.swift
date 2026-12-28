@@ -160,6 +160,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(h.model.hasResidualCredentials)
     }
 
+    func testSetAudioInputGainPersistsClampsAndUpdatesAudioService() {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+
+        XCTAssertEqual(h.model.audioInputGain, 2.0)
+        XCTAssertEqual(h.audio.appliedInputGains.last, 2.0)
+
+        h.model.setAudioInputGain(3.5)
+        XCTAssertEqual(h.model.audioInputGain, 3.5)
+        XCTAssertEqual(h.configStore.config.audio.inputGain, 3.5)
+        XCTAssertEqual(h.audio.appliedInputGains.last, 3.5)
+        XCTAssertEqual(AppConfigStore(directory: h.directory).config.audio.inputGain, 3.5)
+
+        h.model.setAudioInputGain(99)
+        XCTAssertEqual(h.model.audioInputGain, 4.0)
+        XCTAssertEqual(h.audio.appliedInputGains.last, 4.0)
+
+        h.model.setAudioInputGain(.nan)
+        XCTAssertEqual(h.model.audioInputGain, 2.0)
+        XCTAssertEqual(h.audio.appliedInputGains.last, 2.0)
+    }
+
     func testBootstrapResidualKeychainShowsExplicitChoiceStep() async {
         let h = AppModelHarness(setupCompleted: false, saveXunfei: true, saveLLM: true)
         defer { h.cleanup() }

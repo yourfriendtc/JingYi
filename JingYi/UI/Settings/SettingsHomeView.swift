@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 @MainActor
@@ -21,6 +22,31 @@ struct SettingsHomeView: View {
                     Text("AI 回答：\(model.llmConfigured ? "已配置" : "未配置")")
                     Text("备课知识库：已启用 \(model.knowledgeStore.enabledQACount) 条问答 · \(model.knowledgeStore.enabledNoteCount) 段笔记")
                     Text("麦克风权限：\(model.microphoneStatus == .granted ? "已授权" : "未授权")")
+                }
+
+                Section("麦克风") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("麦克风灵敏度")
+                            Spacer()
+                            Text(String(format: "%.1f×", model.audioInputGain))
+                                .monospacedDigit()
+                                .foregroundStyle(DisplayStyle.ink)
+                        }
+                        Slider(
+                            value: Binding(
+                                get: { model.audioInputGain },
+                                set: { model.setAudioInputGain($0) }
+                            ),
+                            in: AudioCaptureConfiguration.minInputGain...AudioCaptureConfiguration.maxInputGain,
+                            step: 0.1
+                        )
+                        .accessibilityLabel("麦克风灵敏度")
+                        .accessibilityValue(String(format: "%.1f 倍", model.audioInputGain))
+                        Text("默认 2.0×（范围 1.0×–4.0×）。外部设备声音偏小时可调高；只放大麦克风输入，不会发声或保存录音文件。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 Section {

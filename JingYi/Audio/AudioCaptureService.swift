@@ -1,11 +1,20 @@
 import AVFoundation
 import Foundation
 
+protocol AudioInputGainControlling: AnyObject {
+    func setInputGain(_ gain: Double)
+}
+
 struct AudioCaptureConfiguration: Equatable {
+    static let defaultInputGain: Double = PCM16GainProcessor.defaultInputGain
+    static let minInputGain: Double = PCM16GainProcessor.minInputGain
+    static let maxInputGain: Double = PCM16GainProcessor.maxInputGain
+
     var sampleRate: Int = 16_000
     var ioBufferDuration: TimeInterval = 0.04
     var tapBufferSize: AVAudioFrameCount = 1024
     var maxBufferedChunks: Int = 50
+    var inputGain: Double = PCM16GainProcessor.defaultInputGain
     var sessionCategory: AVAudioSession.Category = .playAndRecord
     var sessionMode: AVAudioSession.Mode = .default
     /// 只输入、不输出：不添加默认扬声器选项，不创建播放/输出路径。
@@ -16,6 +25,15 @@ struct AudioCaptureConfiguration: Equatable {
         #else
         return [.mixWithOthers, .allowBluetooth]
         #endif
+    }
+
+    /// clamp 后的有效输入增益（默认 2.0x，范围 1.0–4.0x）。
+    var effectiveInputGain: Double {
+        Self.clampInputGain(inputGain)
+    }
+
+    static func clampInputGain(_ gain: Double) -> Double {
+        PCM16GainProcessor.clamp(gain)
     }
 
     static let `default` = AudioCaptureConfiguration()
@@ -61,9 +79,9 @@ enum AudioCaptureError: Error, Equatable, LocalizedError {
     }
 }
 
-/// 第一段音频采集：只从麦克风输入，转 16 kHz PCM16 mono，按 40ms/1280 字节输出。
+/// 第一段音频采集：只从麦克风输入，转 16 kHz PCM16 mono，应用输入增益后按 40ms/1280 字节输出。
 /// 绝不创建播放器/TTS/输出节点，绝不写音频文件。
-final class AudioCaptureService {
+final class AudioCaptureService: AudioInputGainControlling {
     let chunks: AsyncStream<AudioChunk>
     let events: AsyncStream<AudioCaptureEvent>
     let configuration: AudioCaptureConfiguration
@@ -72,12 +90,14 @@ final class AudioCaptureService {
     private let eventContinuation: AsyncStream<AudioCaptureEvent>.Continuation
     private let processingQueue = DispatchQueue(label: "com.jingyi.audio.capture.processing", qos: .userInitiated)
     private let stateLock = NSLock()
+    private let gainLock = NSLock()
 
     private var _state: AudioCaptureState = .idle
     private var wantsRunning = false
     private var suspendedForBackground = false
     private var generation: UInt64 = 0
     private var observers: [NSObjectProtocol] = []
+    private var _inputGain: Double
 
     private var engine: AVAudioEngine?
     private var inputNodeRef: AVAudioInputNode?
@@ -89,8 +109,22 @@ final class AudioCaptureService {
         return _state
     }
 
+    var currentInputGain: Double {
+        gainLock.lock()
+        defer { gainLock.unlock() }
+        return _inputGain
+    }
+
+    func setInputGain(_ gain: Double) {
+        let clamped = AudioCaptureConfiguration.clampInputGain(gain)
+        gainLock.lock()
+        _inputGain = clamped
+        gainLock.unlock()
+    }
+
     init(configuration: AudioCaptureConfiguration = .default) {
         self.configuration = configuration
+        self._inputGain = configuration.effectiveInputGain
         let (chunkStream, chunkCont) = AsyncStream<AudioChunk>.makeStream(
             bufferingPolicy: .bufferingNewest(max(1, configuration.maxBufferedChunks))
         )
@@ -231,7 +265,10 @@ final class AudioCaptureService {
         }
         guard let pipeline = AudioConversionPipeline(
             inputFormat: format,
-            targetSampleRate: Double(configuration.sampleRate)
+            targetSampleRate: Double(configuration.sampleRate),
+            inputGainProvider: { [weak self] in
+                self?.currentInputGain ?? configuration.effectiveInputGain
+            }
         ) else {
             throw AudioCaptureError.converterUnavailable
         }
@@ -394,14 +431,19 @@ final class AudioCaptureService {
     }
 }
 
-/// 只在专用串行队列上使用的转换 + 分块流水线。
-private final class AudioConversionPipeline {
+/// 只在专用串行队列上使用的转换 + 增益 + 分块流水线。
+final class AudioConversionPipeline {
     private let converter: AVAudioConverter
     private let outputFormat: AVAudioFormat
     private let targetSampleRate: Double
+    private let inputGainProvider: () -> Double
     private var chunker = PCM16Chunker()
 
-    init?(inputFormat: AVAudioFormat, targetSampleRate: Double) {
+    init?(
+        inputFormat: AVAudioFormat,
+        targetSampleRate: Double,
+        inputGainProvider: @escaping () -> Double
+    ) {
         guard let outputFormat = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: targetSampleRate,
@@ -413,6 +455,19 @@ private final class AudioConversionPipeline {
         self.outputFormat = outputFormat
         self.converter = converter
         self.targetSampleRate = targetSampleRate
+        self.inputGainProvider = inputGainProvider
+    }
+
+    convenience init?(
+        inputFormat: AVAudioFormat,
+        targetSampleRate: Double,
+        inputGain: Double
+    ) {
+        self.init(
+            inputFormat: inputFormat,
+            targetSampleRate: targetSampleRate,
+            inputGainProvider: { inputGain }
+        )
     }
 
     func reset() {
@@ -443,6 +498,7 @@ private final class AudioConversionPipeline {
             return []
         }
         let samples = Array(UnsafeBufferPointer(start: channel, count: Int(outputBuffer.frameLength)))
-        return chunker.append(samples, capturedAt: capturedAt)
+        let amplified = PCM16GainProcessor.apply(samples, gain: inputGainProvider())
+        return chunker.append(amplified, capturedAt: capturedAt)
     }
 }

@@ -35,6 +35,7 @@ final class AppConfigStoreTests: XCTestCase {
                 maxParagraphChars: 1200,
                 contextCount: 5
             )
+            config.audio.inputGain = 3.2
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURLForTesting.path))
 
@@ -47,6 +48,7 @@ final class AppConfigStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.config.policy.maxParagraphDuration, 30)
         XCTAssertEqual(reloaded.config.policy.maxParagraphChars, 1200)
         XCTAssertEqual(reloaded.config.policy.contextCount, 5)
+        XCTAssertEqual(reloaded.config.audio.inputGain, 3.2)
     }
 
     func testMissingFieldsDecodeWithDefaults() throws {
@@ -63,6 +65,7 @@ final class AppConfigStoreTests: XCTestCase {
         XCTAssertEqual(store.config.llmBaseURL, LLMConfiguration.defaultBaseURL)
         XCTAssertEqual(store.config.llmModel, LLMConfiguration.defaultModel)
         XCTAssertEqual(store.config.policy, AutoAnswerPolicy())
+        XCTAssertEqual(store.config.audio.inputGain, 2.0)
     }
 
     func testCorruptFileFallsBackToDefaultWithoutCrash() throws {
@@ -102,6 +105,34 @@ final class AppConfigStoreTests: XCTestCase {
         XCTAssertEqual(clamped.policy.maxParagraphDuration, 5)
         XCTAssertEqual(clamped.policy.maxParagraphChars, 3000)
         XCTAssertEqual(clamped.policy.contextCount, 1)
+    }
+
+    func testAudioInputGainSanitizationClampsAndRejectsNonFinite() throws {
+        var low = AppConfig()
+        low.audio.inputGain = 0.2
+        XCTAssertEqual(AppConfig.sanitized(low).audio.inputGain, 1.0)
+
+        var high = AppConfig()
+        high.audio.inputGain = 99
+        XCTAssertEqual(AppConfig.sanitized(high).audio.inputGain, 4.0)
+
+        var nonFinite = AppConfig()
+        nonFinite.audio.inputGain = .nan
+        XCTAssertEqual(AppConfig.sanitized(nonFinite).audio.inputGain, 2.0)
+
+        var infinite = AppConfig()
+        infinite.audio.inputGain = .infinity
+        XCTAssertEqual(AppConfig.sanitized(infinite).audio.inputGain, 2.0)
+
+        let directory = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileURL = directory.appendingPathComponent("config.json")
+        try Data("{\"audio\":{\"inputGain\":\"bad\"}}".utf8).write(to: fileURL)
+
+        let store = AppConfigStore(directory: directory)
+        XCTAssertEqual(store.config.audio.inputGain, 2.0)
+        XCTAssertNil(store.lastLoadError)
     }
 
     func testUpdateWritesAtomicallyAndReplacesMemoryOnlyOnSuccess() throws {

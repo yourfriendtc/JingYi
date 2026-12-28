@@ -17,6 +17,38 @@ struct AudioChunk: Equatable, Sendable {
     }
 }
 
+/// 麦克风输入增益：在 16 kHz Int16 转换后、PCM16Chunker 分包前应用；饱和限幅防溢出。
+/// 只处理内存采样，不写音频文件，不创建任何输出/播放路径。
+enum PCM16GainProcessor {
+    static let minInputGain: Double = 1.0
+    static let maxInputGain: Double = 4.0
+    static let defaultInputGain: Double = 2.0
+
+    /// 非有限值回退默认增益；其余 clamp 到 1.0–4.0x。
+    static func clamp(_ gain: Double) -> Double {
+        guard gain.isFinite else { return defaultInputGain }
+        return Swift.min(Swift.max(gain, minInputGain), maxInputGain)
+    }
+
+    /// 对 Int16 采样应用增益并饱和限幅到 Int16.min...Int16.max。
+    static func apply(_ samples: [Int16], gain: Double) -> [Int16] {
+        let factor = clamp(gain)
+        if factor == 1.0 {
+            return samples
+        }
+        return samples.map { sample in
+            let scaled = (Double(sample) * factor).rounded(.toNearestOrAwayFromZero)
+            if scaled >= Double(Int16.max) {
+                return Int16.max
+            }
+            if scaled <= Double(Int16.min) {
+                return Int16.min
+            }
+            return Int16(scaled)
+        }
+    }
+}
+
 /// 纯逻辑 PCM16 分块器：把 16 kHz Int16 采样切成 640 采样（1280 字节）的块。
 /// `AudioCaptureService` 在专用串行队列上使用；单元测试直接驱动，不依赖音频硬件。
 struct PCM16Chunker: Equatable {

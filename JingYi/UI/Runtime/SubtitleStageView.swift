@@ -7,6 +7,7 @@ import SwiftUI
 struct SubtitleStageView: View {
     let coordinator: AutoSessionCoordinator
     let displaySettings: DisplaySettingsStore
+    var onExitRequested: () -> Void = {}
 
     var body: some View {
         let scale = displaySettings.fontScale
@@ -57,13 +58,18 @@ struct SubtitleStageView: View {
                     .padding(.bottom, 24)
             }
         }
+        .overlay(alignment: .topLeading) {
+            RuntimeExitGestureView(onExitRequested: onExitRequested)
+        }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .task {
             await coordinator.start()
         }
         .onDisappear {
-            Task { await coordinator.stop() }
+            if coordinator.isDemo {
+                Task { await coordinator.stop() }
+            }
         }
     }
 }

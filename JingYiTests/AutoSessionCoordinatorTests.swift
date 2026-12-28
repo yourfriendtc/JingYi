@@ -480,4 +480,35 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         await coordinator.stop()
     }
     #endif
+
+    // MARK: - M5 audio notice / audio change reconnect
+
+    func testAudioNoticeOverridesRuntimeNoticeUntilCleared() async {
+        let engine = FakeTranslationEngine()
+        let coordinator = makeCoordinator(engine: engine, client: FakeLLMClient())
+        await coordinator.start()
+        XCTAssertEqual(coordinator.runtimeNotice, "正在连接…")
+
+        coordinator.setAudioNotice("音频中断，正在恢复…")
+        XCTAssertEqual(coordinator.runtimeNotice, "音频中断，正在恢复…")
+
+        coordinator.setAudioNotice(nil)
+        XCTAssertEqual(coordinator.runtimeNotice, "正在连接…")
+        await coordinator.stop()
+    }
+
+    func testReconnectEngineForAudioChangeFinishesAndConnectsWithoutClearingCaptions() async {
+        let engine = FakeTranslationEngine()
+        let coordinator = makeCoordinator(engine: engine, client: FakeLLMClient())
+        await coordinator.start()
+        engine.send(.caption(CaptionSnapshot(id: UUID(), english: "Hi", chinese: "你好", isFinal: false)))
+        await waitUntilCondition { coordinator.captions.count == 1 }
+
+        await coordinator.reconnectEngineForAudioChange()
+        XCTAssertEqual(engine.finishCount, 1)
+        XCTAssertEqual(engine.connectCount, 2)
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.captions.first?.english, "Hi")
+        await coordinator.stop()
+    }
 }

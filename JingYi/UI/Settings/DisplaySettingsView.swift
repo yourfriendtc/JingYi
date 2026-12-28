@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 struct DisplaySettingsView: View {
     let store: DisplaySettingsStore
+    var embedded: Bool = false
 
     private var scaleBinding: Binding<Double> {
         Binding(
@@ -14,8 +15,18 @@ struct DisplaySettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        if embedded {
+            content
+        } else {
+            NavigationStack {
+                content
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        Form {
                 Section("字幕文字大小") {
                     HStack {
                         Text("当前缩放")
@@ -74,7 +85,6 @@ struct DisplaySettingsView: View {
             .scrollContentBackground(.hidden)
             .background(DisplayStyle.paper.ignoresSafeArea())
             .navigationTitle("显示设置")
-        }
     }
 
     private func previewRow(role: DisplayTextRole, title: String, sample: String) -> some View {

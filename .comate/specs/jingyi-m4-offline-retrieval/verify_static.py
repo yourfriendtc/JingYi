@@ -221,7 +221,7 @@ check("all Swift files pass delimiter/string/comment structure scan", not scan_e
 # ---------------------------------------------------------------- 3. audits
 allowed_imports = {
     "Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation",
-    "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"
+    "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"
 }
 bad_imports: list[str] = []
 for path in swift_files:
@@ -568,13 +568,20 @@ check("runtime stage/columns still have no interactive controls", not found_runt
 
 root_file = read(ROOT / "JingYi/App/RootView.swift")
 check(
-    "RootView: DEBUG knowledge/display routes + shared KnowledgeStore injected into demo coordinator + Release placeholder",
+    "RootView: AppModel-driven root + DEBUG knowledge/display/demo routes + demo KnowledgeStore injection",
     all(token in root_file for token in (
+        "@State private var model: AppModel",
+        "AppModel()",
+        "SetupFlowView(model: model)",
+        "SettingsHomeView(model: model)",
+        "SubtitleStageView(",
+        "AppScenePhase(phase)",
         "@State private var displaySettings: DisplaySettingsStore",
         "@State private var knowledgeStore: KnowledgeStore",
         "DisplaySettingsStore()",
         "KnowledgeStore()",
         "candidatesProvider: { job in knowledge.candidates(for: job) }",
+        'ProcessInfo.processInfo.arguments.contains("-showDemoStage")',
         'ProcessInfo.processInfo.arguments.contains("-showKnowledgeBase")',
         "KnowledgeBaseView(store: knowledgeStore)",
         'ProcessInfo.processInfo.arguments.contains("-showDisplaySettings")',
@@ -586,8 +593,8 @@ check(
         "SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)",
         "#if DEBUG",
         "#else",
-        'Text("静译")',
     ))
+    and 'Text("静译")' not in root_file
     and root_file.index("MockLLMClient()") < root_file.index("#else")
     and root_file.index("-showKnowledgeBase") < root_file.index("#else")
     and root_file.index("-showDisplaySettings") < root_file.index("#else"),
@@ -683,7 +690,7 @@ total_test_methods = 0
 for path in swift_files:
     if path.relative_to(ROOT).parts[0] == "JingYiTests":
         total_test_methods += len(re.findall(r"\bfunc\s+test[A-Za-z0-9_]+\s*\(", read(path)))
-check("total Swift test method count includes M4 tests", total_test_methods >= 375, f"count={total_test_methods}")
+check("total Swift test method count includes M4 tests", total_test_methods >= 450, f"count={total_test_methods}")
 
 retriever_tests = read(ROOT / "JingYiTests/PreparedRetrieverTests.swift")
 check(

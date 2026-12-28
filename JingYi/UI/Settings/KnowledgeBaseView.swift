@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct KnowledgeBaseView: View {
     let store: KnowledgeStore
+    var embedded: Bool = false
 
     @State private var showFileImporter = false
     @State private var showQuickAdd = false
@@ -47,8 +48,18 @@ struct KnowledgeBaseView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        if embedded {
+            content
+        } else {
+            NavigationStack {
+                content
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        Form {
                 Section("知识库状态") {
                     Text("已启用 \(store.enabledQACount) 条问答 · \(store.enabledNoteCount) 段笔记")
                     Text(store.indexStatusText)
@@ -110,7 +121,6 @@ struct KnowledgeBaseView: View {
             .alert(item: $activeAlert) { alert in
                 makeAlert(alert)
             }
-        }
     }
 
     private func documentRow(_ document: PreparedDocument) -> some View {

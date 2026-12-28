@@ -233,7 +233,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 4. import audit
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"}
 bad_imports: list[str] = []
 import_count = 0
 for path in swift_files:
@@ -462,7 +462,7 @@ for rel, methods in REQUIRED_TEST_METHODS.items():
         if not re.search(rf"\bfunc\s+{re.escape(method)}\s*\(", text):
             missing_tests.append(f"{rel}: {method}")
 check("required test classes contain all key test methods", not missing_tests, repr(missing_tests))
-check("test method count is substantial", total_test_methods >= 120, f"count={total_test_methods}")
+check("test method count is substantial", total_test_methods >= 200, f"count={total_test_methods}")
 
 # ---------------------------------------------------------------- result
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed (Swift test methods discovered: {total_test_methods}, Swift files: {len(swift_files)})")

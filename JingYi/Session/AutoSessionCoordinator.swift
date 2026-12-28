@@ -16,6 +16,7 @@ final class AutoSessionCoordinator {
 
     private(set) var captions: [CaptionSegment] = []
     private(set) var connectionState: EngineConnectionState = .idle
+    private(set) var audioNotice: String?
     private(set) var isRunning = false
     private(set) var isSuspended = false
     let isDemo: Bool
@@ -60,6 +61,9 @@ final class AutoSessionCoordinator {
 
     /// 底部纯文本状态提示（无控件）；正常聆听且有字幕时保持安静。
     var runtimeNotice: String? {
+        if let audioNotice {
+            return audioNotice
+        }
         switch connectionState {
         case .idle:
             return nil
@@ -74,12 +78,17 @@ final class AutoSessionCoordinator {
         }
     }
 
+    func setAudioNotice(_ notice: String?) {
+        audioNotice = notice
+    }
+
     // MARK: - Lifecycle
 
     func start() async {
         guard !isRunning else { return }
         isRunning = true
         isSuspended = false
+        audioNotice = nil
         captions.removeAll()
         aggregator.reset()
         pipeline.reset()
@@ -96,6 +105,7 @@ final class AutoSessionCoordinator {
     func stop() async {
         isRunning = false
         isSuspended = false
+        audioNotice = nil
         await engine.disconnect()
         eventTask?.cancel()
         eventTask = nil
@@ -127,9 +137,23 @@ final class AutoSessionCoordinator {
 
     func resetSession() {
         captions.removeAll()
+        audioNotice = nil
         aggregator.reset()
         pipeline.reset()
         connectionState = .idle
+    }
+
+    /// 音频路由变化/mediaServicesReset：结束当前引擎会话并用新会话重连，不清空字幕/回答。
+    func reconnectEngineForAudioChange() async {
+        guard isRunning, !isSuspended else { return }
+        connectionState = .connecting
+        await engine.finish()
+        do {
+            try await engine.connect()
+        } catch {
+            guard !Task.isCancelled else { return }
+            handle(.state(.failed("字幕连接失败")))
+        }
     }
 
     // MARK: - Engine events（同步，不 await AI）

@@ -193,13 +193,32 @@ forbidden_symbols = [
 found_symbols = [s for s in forbidden_symbols if s in sources_text]
 check("no audio playback/TTS/output symbols in sources", not found_symbols, repr(found_symbols))
 imports = re.findall(r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_]*)", sources_text)
-allowed_imports = {"SwiftUI", "XCTest", "Foundation", "CryptoKit", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
+allowed_imports = {"SwiftUI", "XCTest", "Foundation", "CryptoKit", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"}
 check("only allowed Apple imports in M0 sources", set(imports) <= allowed_imports, f"imports={sorted(set(imports))}")
 check("no @main business model yet (placeholder only)", sources_text.count("@main") == 1)
-secret_patterns = [r"sk-[A-Za-z0-9]{8,}", r"api_secret\s*[:=]\s*['\"][^'\"]+['\"]", r"APISecret\s*=\s*\"[^\"]+\"", r"apiKey\s*[:=]\s*\"[^\"]+\""]
+secret_patterns = [r"sk-[A-Za-z0-9]{8,}", r"api_secret\s*[:=]\s*['\"][^'\"]+['\"]", r"\bAPISecret\s*=\s*\"[^\"]+\"", r"\bapiKey\s*[:=]\s*\"[^\"]+\""]
 secret_hits = [pat for pat in secret_patterns if re.search(pat, sources_text)]
 check("no secret-like literals in sources", not secret_hits, repr(secret_hits))
-check("placeholder RootView has no interactive controls", all(tok not in read(root_view) for tok in ("Button", "TextField", "SecureField", "NavigationStack", "TabView")))
+check(
+    "RootView is AppModel-driven with DEBUG-only demo routes and no Release mock",
+    all(tok in read(root_view) for tok in (
+        "@State private var model: AppModel",
+        "AppModel()",
+        "SetupFlowView(model: model)",
+        "SettingsHomeView(model: model)",
+        "SubtitleStageView(",
+        "AppScenePhase(phase)",
+        "-showDemoStage",
+        "-showKnowledgeBase",
+        "-showDisplaySettings",
+        "#if DEBUG",
+        "#else",
+        "MockLLMClient()",
+        "MockTranslationEngine",
+    ))
+    and read(root_view).index("MockLLMClient()") < read(root_view).index("#else")
+    and 'Text("静译")' not in read(root_view),
+)
 check("README exists and is non-empty", readme_path.is_file() and len(read(readme_path).strip()) > 0)
 
 # ---------------------------------------------------------------- result

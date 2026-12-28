@@ -1,0 +1,22 @@
+import SwiftUI
+
+@MainActor
+struct UsageInstructionsView: View {
+    var body: some View {
+        Form {
+            Section("引导式访问与专注模式") {
+                Text("建议打开「专注模式」并开启「引导式访问」锁定静译。打开引导式访问：设置 → 辅助功能 → 引导式访问。在静译中连按三次侧边按钮开始/结束。需要时可在引导式访问里关闭触控。")
+                Text("系统通知横幅和辅助触控无法被 App 隐藏；开启专注模式可减少打扰。")
+                    .foregroundStyle(.secondary)
+            }
+            Section("已知限制") {
+                Text("锁屏、切到其他 App 或设备重启后，App 无法自行回到前台；再次打开静译后会自动运行。")
+                Text("不申请后台音频，不做后台常驻录音；切后台会暂停字幕与回答，回前台自动恢复。")
+                Text("删除 App 后钥匙串可能保留旧凭证；App 不会自动清空，可在设置页使用「清除全部密钥」。")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(DisplayStyle.paper.ignoresSafeArea())
+        .navigationTitle("使用说明")
+    }
+}

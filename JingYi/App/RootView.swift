@@ -1,17 +1,21 @@
 import Foundation
 import SwiftUI
 
-/// 根视图：DEBUG 下显示由 Mock 引擎 + MockLLMClient 驱动的双栏字幕舞台（演示模式），
-/// 并可通过启动参数 `-showKnowledgeBase` / `-showDisplaySettings` 进入设置页；Release 保留占位。
-/// M5 起替换为 AppModel 驱动的 setup / runtime 双根视图。
+/// 根视图：由 AppModel 驱动 setup / runtime / settings 三态；
+/// DEBUG 保留 `-showDemoStage`（Mock 演示舞台）与 `-showKnowledgeBase` / `-showDisplaySettings` 调试启动参数。
 @MainActor
 struct RootView: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var model: AppModel
     #if DEBUG
     @State private var displaySettings: DisplaySettingsStore
     @State private var knowledgeStore: KnowledgeStore
     @State private var demoCoordinator: AutoSessionCoordinator
+    #endif
 
     init() {
+        _model = State(initialValue: AppModel())
+        #if DEBUG
         let display = DisplaySettingsStore()
         let knowledge = KnowledgeStore()
         _displaySettings = State(initialValue: display)
@@ -22,29 +26,72 @@ struct RootView: View {
             candidatesProvider: { job in knowledge.candidates(for: job) },
             isDemo: true
         ))
+        #endif
     }
-    #else
-    init() {}
-    #endif
 
     var body: some View {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-showKnowledgeBase") {
+        if ProcessInfo.processInfo.arguments.contains("-showDemoStage") {
+            demoStage
+        } else if ProcessInfo.processInfo.arguments.contains("-showKnowledgeBase") {
             KnowledgeBaseView(store: knowledgeStore)
         } else if ProcessInfo.processInfo.arguments.contains("-showDisplaySettings") {
             DisplaySettingsView(store: displaySettings)
         } else {
-            SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)
+            appRoot
         }
         #else
-        DisplayStyle.paper
-            .ignoresSafeArea()
-            .overlay {
-                Text("静译")
-                    .font(.system(size: 32, weight: .semibold))
-                    .foregroundStyle(DisplayStyle.ink)
-            }
-            .statusBarHidden(true)
+        appRoot
         #endif
+    }
+
+    #if DEBUG
+    private var demoStage: some View {
+        SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)
+    }
+    #endif
+
+    private var appRoot: some View {
+        Group {
+            switch model.mode {
+            case .loading:
+                DisplayStyle.paper.ignoresSafeArea()
+            case .setup:
+                SetupFlowView(model: model)
+            case .runtime:
+                if let coordinator = model.coordinator {
+                    SubtitleStageView(
+                        coordinator: coordinator,
+                        displaySettings: model.displaySettings,
+                        onExitRequested: {
+                            Task { await model.showSettingsFromRuntime() }
+                        }
+                    )
+                } else {
+                    DisplayStyle.paper.ignoresSafeArea()
+                }
+            case .settings:
+                SettingsHomeView(model: model)
+            }
+        }
+        .task { await model.bootstrap() }
+        .onChange(of: scenePhase) { _, phase in
+            Task { await model.handleScenePhase(AppScenePhase(phase)) }
+        }
+    }
+}
+
+private extension AppScenePhase {
+    init(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            self = .active
+        case .inactive:
+            self = .inactive
+        case .background:
+            self = .background
+        default:
+            self = .background
+        }
     }
 }

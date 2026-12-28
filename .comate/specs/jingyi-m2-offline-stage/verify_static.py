@@ -202,7 +202,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 3. audits
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"}
 bad_imports: list[str] = []
 for path in swift_files:
     for match in re.finditer(r"(?m)^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", read(path)):
@@ -313,17 +313,21 @@ check(
 
 root_file = read(ROOT / "JingYi/App/RootView.swift")
 check(
-    "RootView shows Mock stage only in DEBUG; Release keeps placeholder",
+    "RootView is AppModel-driven; DEBUG keeps Mock demo stage only",
     "#if DEBUG" in root_file
     and "SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)" in root_file
     and "DisplaySettingsView(store: displaySettings)" in root_file
     and "-showDisplaySettings" in root_file
+    and "-showDemoStage" in root_file
     and "MockTranslationEngine" in root_file
     and "MockLLMClient()" in root_file
     and "AutoSessionCoordinator(" in root_file
     and "isDemo: true" in root_file
     and "#else" in root_file
-    and 'Text("静译")' in root_file,
+    and "SetupFlowView(model: model)" in root_file
+    and "SettingsHomeView(model: model)" in root_file
+    and "AppModel()" in root_file
+    and 'Text("静译")' not in root_file,
 )
 
 wire_file = read(ROOT / "JingYi/Engines/Xunfei/XunfeiWireModels.swift")
@@ -377,7 +381,7 @@ for rel, methods in REQUIRED_TESTS.items():
         if not re.search(rf"\bfunc\s+{re.escape(method)}\s*\(", text):
             missing_tests.append(f"{rel}: {method}")
 check("M2 required test methods exist", not missing_tests, repr(missing_tests))
-check("M2 test method count added", total_test_methods >= 300, f"count={total_test_methods}")
+check("M2 test method count added", total_test_methods >= 450, f"count={total_test_methods}")
 
 # ---------------------------------------------------------------- result
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed (Swift test methods discovered: {total_test_methods}, Swift files: {len(swift_files)})")

@@ -200,7 +200,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 3. audits
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"}
 bad_imports: list[str] = []
 for path in swift_files:
     for match in re.finditer(r"(?m)^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", read(path)):
@@ -584,12 +584,17 @@ check(
     and all(token not in view_file for token in ("size: 30", "size: 32", "size: 26", "size: 25")),
 )
 check(
-    "RootView: DEBUG mock demo coordinator (MockTranslationEngine + MockLLMClient) + Release placeholder",
+    "RootView: AppModel-driven root + DEBUG mock demo coordinator only",
     all(token in root_file for token in (
-        "@State private var displaySettings: DisplaySettingsStore",
-        "DisplaySettingsStore()",
-        'ProcessInfo.processInfo.arguments.contains("-showKnowledgeBase")',
-        'ProcessInfo.processInfo.arguments.contains("-showDisplaySettings")',
+        "@State private var model: AppModel",
+        "AppModel()",
+        "SetupFlowView(model: model)",
+        "SettingsHomeView(model: model)",
+        "SubtitleStageView(",
+        "AppScenePhase(phase)",
+        "-showDemoStage",
+        "-showKnowledgeBase",
+        "-showDisplaySettings",
         "DisplaySettingsView(store: displaySettings)",
         "AutoSessionCoordinator(",
         "MockTranslationEngine(stepDelay: 0.45, simulateReconnect: true)",
@@ -598,8 +603,8 @@ check(
         "SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)",
         "#if DEBUG",
         "#else",
-        'Text("静译")',
     ))
+    and 'Text("静译")' not in root_file
     and root_file.index("MockLLMClient()") < root_file.index("#else")
     and root_file.index("-showDisplaySettings") < root_file.index("#else"),
 )
@@ -696,7 +701,7 @@ total_test_methods = 0
 for path in swift_files:
     if path.relative_to(ROOT).parts[0] == "JingYiTests":
         total_test_methods += len(re.findall(r"\bfunc\s+test[A-Za-z0-9_]+\s*\(", read(path)))
-check("total Swift test method count includes M3 tests", total_test_methods >= 300, f"count={total_test_methods}")
+check("total Swift test method count includes M3 tests", total_test_methods >= 450, f"count={total_test_methods}")
 
 llm_tests_file = read(ROOT / "JingYiTests/LLMClientTests.swift")
 check(

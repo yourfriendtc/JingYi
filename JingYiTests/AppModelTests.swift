@@ -1,0 +1,548 @@
+import XCTest
+@testable import JingYi
+
+@MainActor
+private final class AppModelHarness {
+    let model: AppModel
+    let backend: FakeKeychainBackend
+    let keychain: KeychainStore
+    let configStore: AppConfigStore
+    let audio: FakeAudioChunkSource
+    let permission: FakeMicrophonePermissionProvider
+    let idleTimer: FakeIdleTimerController
+    let engineFactory: RebuildingEngineFactory
+    let llmClient: FakeLLMClient
+    let llmFactory: RecordingLLMClientFactory
+    let xunfeiTester: FakeXunfeiConnectionTester
+    let llmTester: FakeLLMConnectionTester
+    let directory: URL
+    let knowledgeDirectory: URL
+    let suiteName: String
+
+    init(
+        setupCompleted: Bool,
+        saveXunfei: Bool,
+        saveLLM: Bool,
+        micStatus: MicrophonePermissionStatus = .granted,
+        config: AppConfig? = nil,
+        corruptConfig: Bool = false
+    ) {
+        let fileManager = FileManager.default
+        let dir = fileManager.temporaryDirectory
+            .appendingPathComponent("JingYiM5AppModelTests-\(UUID().uuidString)", isDirectory: true)
+        let knowledgeDir = dir.appendingPathComponent("knowledge", isDirectory: true)
+        let suite = "JingYiM5AppModelTests-\(UUID().uuidString)"
+
+        if corruptConfig {
+            try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? Data("not-json".utf8).write(to: dir.appendingPathComponent("config.json"))
+        }
+
+        let configStoreLocal = AppConfigStore(directory: dir)
+        if let config {
+            var desired = config
+            if setupCompleted {
+                desired.setupCompleted = true
+            }
+            try? configStoreLocal.update { $0 = desired }
+        } else if setupCompleted {
+            try? configStoreLocal.update { $0.setupCompleted = true }
+        }
+
+        let backendLocal = FakeKeychainBackend()
+        if saveXunfei {
+            backendLocal.seed(account: KeychainAccount.xunfeiAppId.rawValue, value: "test-app-id")
+            backendLocal.seed(account: KeychainAccount.xunfeiAPIKey.rawValue, value: "test-api-key")
+            backendLocal.seed(account: KeychainAccount.xunfeiAPISecret.rawValue, value: "test-api-secret")
+        }
+        if saveLLM {
+            backendLocal.seed(account: KeychainAccount.llmAPIKey.rawValue, value: "test-llm-key")
+        }
+        let keychainLocal = KeychainStore(backend: backendLocal)
+
+        let audioLocal = FakeAudioChunkSource()
+        let permissionLocal = FakeMicrophonePermissionProvider(status: micStatus)
+        let idleTimerLocal = FakeIdleTimerController()
+        let engineFactoryLocal = RebuildingEngineFactory()
+        let llmClientLocal = FakeLLMClient()
+        let llmFactoryLocal = RecordingLLMClientFactory(client: llmClientLocal)
+        let xunfeiTesterLocal = FakeXunfeiConnectionTester()
+        let llmTesterLocal = FakeLLMConnectionTester()
+
+        let knowledge = KnowledgeStore(
+            directory: knowledgeDir,
+            embedder: DisabledSemanticEmbedder()
+        )
+        let display = DisplaySettingsStore(
+            defaults: UserDefaults(suiteName: suite) ?? .standard
+        )
+
+        let modelLocal = AppModel(
+            configStore: configStoreLocal,
+            keychain: keychainLocal,
+            knowledgeStore: knowledge,
+            displaySettings: display,
+            audioCapture: audioLocal,
+            microphonePermission: permissionLocal,
+            idleTimer: idleTimerLocal,
+            engineFactory: engineFactoryLocal.make,
+            llmClientFactory: llmFactoryLocal.make,
+            xunfeiTester: xunfeiTesterLocal,
+            llmTester: llmTesterLocal
+        )
+
+        self.model = modelLocal
+        self.backend = backendLocal
+        self.keychain = keychainLocal
+        self.configStore = configStoreLocal
+        self.audio = audioLocal
+        self.permission = permissionLocal
+        self.idleTimer = idleTimerLocal
+        self.engineFactory = engineFactoryLocal
+        self.llmClient = llmClientLocal
+        self.llmFactory = llmFactoryLocal
+        self.xunfeiTester = xunfeiTesterLocal
+        self.llmTester = llmTesterLocal
+        self.directory = dir
+        self.knowledgeDirectory = knowledgeDir
+        self.suiteName = suite
+    }
+
+    func fillXunfeiDrafts() {
+        let secretValue = "test-api-secret"
+        model.xunfeiAppId = "test-app-id"
+        model.xunfeiAPIKey = "test-api-key"
+        model.xunfeiAPISecret = secretValue
+    }
+
+    func fillLLMDrafts() {
+        model.llmBaseURL = "https://api.deepseek.com"
+        model.llmModel = "deepseek-flash"
+        model.llmAPIKey = "test-llm-key"
+    }
+
+    func cleanup() {
+        try? FileManager.default.removeItem(at: directory)
+        UserDefaults.standard.removePersistentDomain(forName: suiteName)
+    }
+}
+
+@MainActor
+final class AppModelTests: XCTestCase {
+    private func waitForRuntime(_ model: AppModel) async {
+        await waitUntilCondition { model.mode == .runtime && model.coordinator != nil }
+    }
+
+    // MARK: - Bootstrap
+
+    func testBootstrapWithSetupCompletedAndValidConfigEntersRuntimeAndStarts() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+
+        await h.model.bootstrap()
+        XCTAssertEqual(h.model.mode, .runtime)
+        XCTAssertTrue(h.model.canEnterRuntime)
+        XCTAssertEqual(h.engineFactory.engines.count, 1)
+        XCTAssertEqual(h.engineFactory.engines[0].connectCount, 1)
+        XCTAssertEqual(h.audio.startCount, 1)
+        XCTAssertEqual(h.idleTimer.current, true)
+        XCTAssertNotNil(h.model.coordinator)
+    }
+
+    func testBootstrapWhenSetupIncompleteEntersWelcome() async {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+
+        await h.model.bootstrap()
+        XCTAssertEqual(h.model.mode, .setup(.welcome))
+        XCTAssertEqual(h.engineFactory.engines.count, 0)
+        XCTAssertEqual(h.audio.startCount, 0)
+        XCTAssertFalse(h.model.hasResidualCredentials)
+    }
+
+    func testBootstrapResidualKeychainShowsExplicitChoiceStep() async {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+
+        await h.model.bootstrap()
+        XCTAssertEqual(h.model.mode, .setup(.welcome))
+        XCTAssertTrue(h.model.hasResidualCredentials)
+        XCTAssertFalse(h.model.residualDecisionMade)
+        XCTAssertTrue(h.model.xunfeiAppId.isEmpty)
+        XCTAssertTrue(h.model.xunfeiAPIKey.isEmpty)
+        XCTAssertTrue(h.model.llmAPIKey.isEmpty)
+
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.recoveredCredentials))
+    }
+
+    func testUseResidualCredentialsPrefillsAndClearDeletesAll() async {
+        let useHarness = AppModelHarness(setupCompleted: false, saveXunfei: true, saveLLM: true)
+        defer { useHarness.cleanup() }
+        await useHarness.model.bootstrap()
+        await useHarness.model.advanceSetup()
+        useHarness.model.useResidualCredentials()
+        XCTAssertEqual(useHarness.model.mode, .setup(.xunfei))
+        XCTAssertTrue(useHarness.model.residualDecisionMade)
+        XCTAssertEqual(useHarness.model.xunfeiAppId, "test-app-id")
+        XCTAssertEqual(useHarness.model.xunfeiAPIKey, "test-api-key")
+        XCTAssertEqual(useHarness.model.llmAPIKey, "test-llm-key")
+        XCTAssertTrue(useHarness.model.xunfeiConfigured)
+        XCTAssertTrue(useHarness.model.llmConfigured)
+
+        let clearHarness = AppModelHarness(setupCompleted: false, saveXunfei: true, saveLLM: true)
+        defer { clearHarness.cleanup() }
+        await clearHarness.model.bootstrap()
+        await clearHarness.model.advanceSetup()
+        clearHarness.model.clearResidualCredentials()
+        XCTAssertEqual(clearHarness.model.mode, .setup(.xunfei))
+        XCTAssertTrue(clearHarness.model.residualDecisionMade)
+        XCTAssertFalse(clearHarness.model.hasResidualCredentials)
+        XCTAssertTrue(clearHarness.model.xunfeiAppId.isEmpty)
+        XCTAssertTrue(clearHarness.model.llmAPIKey.isEmpty)
+        XCTAssertEqual(clearHarness.backend.storedCount, 0)
+        XCTAssertFalse(clearHarness.model.xunfeiConfigured)
+        XCTAssertFalse(clearHarness.model.llmConfigured)
+    }
+
+    func testBootstrapMissingXunfeiOrLLMOrMicrophoneRoutesToCorrectStep() async {
+        let missingXunfei = AppModelHarness(setupCompleted: true, saveXunfei: false, saveLLM: true)
+        defer { missingXunfei.cleanup() }
+        await missingXunfei.model.bootstrap()
+        XCTAssertEqual(missingXunfei.model.mode, .setup(.xunfei))
+        XCTAssertTrue(missingXunfei.model.setupNotice?.contains("讯飞") == true)
+
+        let missingLLM = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: false)
+        defer { missingLLM.cleanup() }
+        await missingLLM.model.bootstrap()
+        XCTAssertEqual(missingLLM.model.mode, .setup(.llm))
+        XCTAssertTrue(missingLLM.model.setupNotice?.contains("AI") == true)
+
+        let denied = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true, micStatus: .denied)
+        defer { denied.cleanup() }
+        await denied.model.bootstrap()
+        XCTAssertEqual(denied.model.mode, .setup(.permissionsAndReady))
+        XCTAssertTrue(denied.model.setupNotice?.contains("麦克风") == true)
+    }
+
+    func testBootstrapKeychainReadErrorRoutesToSetupWithoutCrash() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        h.backend.readError = KeychainError.unexpectedStatus(-1)
+
+        await h.model.bootstrap()
+        XCTAssertEqual(h.model.mode, .setup(.xunfei))
+        XCTAssertEqual(h.model.setupNotice, "读取本机凭证失败，请重新填写")
+        XCTAssertEqual(h.engineFactory.engines.count, 0)
+    }
+
+    func testBootstrapCorruptConfigFallsBackToSetup() async {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false, corruptConfig: true)
+        defer { h.cleanup() }
+
+        XCTAssertEqual(h.configStore.lastLoadError, "配置文件损坏，已使用默认配置")
+        await h.model.bootstrap()
+        XCTAssertEqual(h.model.mode, .setup(.welcome))
+        XCTAssertEqual(h.configStore.config, AppConfig())
+    }
+
+    // MARK: - Setup gating and saving
+
+    func testSetupAdvanceRequiresXunfeiAndLLMTestSuccessAndInvalidatesOnEdit() async {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.xunfei))
+
+        h.fillXunfeiDrafts()
+        XCTAssertFalse(h.model.canAdvanceSetup)
+        await h.model.runXunfeiTest(requestMicrophone: true)
+        XCTAssertEqual(h.xunfeiTester.calls.count, 1)
+        XCTAssertEqual(h.xunfeiTester.calls.first?.requestMicrophone, true)
+        XCTAssertTrue(h.model.isXunfeiTestPassed)
+        XCTAssertTrue(h.model.canAdvanceSetup)
+
+        h.model.xunfeiAppId = "changed-app-id"
+        XCTAssertFalse(h.model.isXunfeiTestPassed)
+        XCTAssertFalse(h.model.canAdvanceSetup)
+        h.model.xunfeiAppId = "test-app-id"
+        XCTAssertTrue(h.model.isXunfeiTestPassed)
+
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.llm))
+        XCTAssertEqual(h.backend.value(account: KeychainAccount.xunfeiAppId.rawValue), "test-app-id")
+        XCTAssertEqual(h.backend.value(account: KeychainAccount.xunfeiAPIKey.rawValue), "test-api-key")
+        XCTAssertEqual(h.backend.value(account: KeychainAccount.xunfeiAPISecret.rawValue), "test-api-secret")
+
+        h.fillLLMDrafts()
+        XCTAssertFalse(h.model.canAdvanceSetup)
+        h.llmTester.result = .failure("AI 服务鉴权失败，请检查设置")
+        await h.model.runLLMTest()
+        XCTAssertFalse(h.model.isLLMTestPassed)
+        XCTAssertFalse(h.model.canAdvanceSetup)
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.llm))
+        XCTAssertTrue(h.model.setupNotice?.contains("AI 测试连接") == true)
+
+        h.llmTester.result = .success("测试成功：已收到 AI 回复")
+        await h.model.runLLMTest()
+        XCTAssertTrue(h.model.isLLMTestPassed)
+        XCTAssertTrue(h.model.canAdvanceSetup)
+        h.model.llmModel = "deepseek-v4-pro"
+        XCTAssertFalse(h.model.isLLMTestPassed)
+        XCTAssertFalse(h.model.canAdvanceSetup)
+        h.model.llmModel = "deepseek-flash"
+        XCTAssertTrue(h.model.isLLMTestPassed)
+
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.knowledge))
+        XCTAssertEqual(h.backend.value(account: KeychainAccount.llmAPIKey.rawValue), "test-llm-key")
+        XCTAssertEqual(h.configStore.config.llmBaseURL, "https://api.deepseek.com")
+        XCTAssertEqual(h.configStore.config.llmModel, "deepseek-flash")
+
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.displayAndRules))
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.permissionsAndReady))
+        XCTAssertTrue(h.model.canAdvanceSetup)
+
+        await h.model.advanceSetup()
+        await waitForRuntime(h.model)
+        XCTAssertTrue(h.configStore.config.setupCompleted)
+        XCTAssertEqual(h.engineFactory.engines.count, 1)
+        XCTAssertEqual(h.engineFactory.engines[0].connectCount, 1)
+        XCTAssertEqual(h.audio.startCount, 1)
+    }
+
+    func testSaveKeychainFailureBlocksAdvanceAndShowsMessage() async {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await h.model.advanceSetup()
+        h.fillXunfeiDrafts()
+        await h.model.runXunfeiTest(requestMicrophone: true)
+
+        h.backend.writeError = KeychainError.unexpectedStatus(-1)
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.xunfei))
+        XCTAssertTrue(h.model.setupNotice?.contains("钥匙串") == true)
+        XCTAssertEqual(h.backend.storedCount, 0)
+
+        h.backend.writeError = nil
+        await h.model.advanceSetup()
+        XCTAssertEqual(h.model.mode, .setup(.llm))
+        XCTAssertEqual(h.backend.storedCount, 3)
+    }
+
+    func testLLMProviderPresetsFillBaseURLAndModel() {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+
+        h.model.applyLLMProviderPreset(.openAI)
+        XCTAssertEqual(h.model.llmBaseURL, "https://api.openai.com")
+        XCTAssertEqual(h.model.llmModel, "gpt-4o-mini")
+        XCTAssertEqual(h.model.llmProviderPreset, .openAI)
+
+        h.model.applyLLMProviderPreset(.deepSeek)
+        XCTAssertEqual(h.model.llmBaseURL, "https://api.deepseek.com")
+        XCTAssertEqual(h.model.llmModel, "deepseek-flash")
+        XCTAssertEqual(h.model.llmProviderPreset, .deepSeek)
+
+        h.model.llmBaseURL = "https://custom.example.com/v1"
+        XCTAssertEqual(h.model.llmProviderPreset, .custom)
+        h.model.applyLLMProviderPreset(.custom)
+        XCTAssertEqual(h.model.llmBaseURL, "https://custom.example.com/v1")
+    }
+
+    func testPolicyUpdatePersistsAndClamps() throws {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+
+        try h.model.updatePolicy(AutoAnswerPolicy(
+            statementFlushDelay: 100,
+            maxParagraphDuration: 1,
+            maxParagraphChars: 99_999,
+            contextCount: 99
+        ))
+        let policy = h.configStore.config.policy
+        XCTAssertEqual(policy.statementFlushDelay, 10)
+        XCTAssertEqual(policy.maxParagraphDuration, 5)
+        XCTAssertEqual(policy.maxParagraphChars, 3000)
+        XCTAssertEqual(policy.contextCount, 10)
+    }
+
+    // MARK: - Runtime lifecycle
+
+    func testRuntimeStartsAudioForwardsChunksAndConnectsEngine() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+
+        let engine = h.engineFactory.engines[0]
+        h.audio.emit(chunk: makeM5AudioChunk(sequence: 7))
+        await waitUntilCondition { engine.pushCount >= 1 }
+        XCTAssertEqual(engine.pushedChunks.first?.sequence, 7)
+        XCTAssertEqual(h.audio.startCount, 1)
+    }
+
+    func testSceneBackgroundSuspendsAudioCoordinatorAndKeepsMode() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        let engine = h.engineFactory.engines[0]
+        let coordinator = h.model.coordinator
+
+        await h.model.handleScenePhase(.background)
+        XCTAssertEqual(h.model.mode, .runtime)
+        XCTAssertEqual(h.audio.suspendCount, 1)
+        XCTAssertEqual(engine.finishCount, 1)
+        XCTAssertEqual(coordinator?.isSuspended, true)
+        XCTAssertEqual(h.idleTimer.current, true)
+    }
+
+    func testSceneActiveResumesAudioAndCoordinatorWithoutReplaying() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        let engine = h.engineFactory.engines[0]
+
+        await h.model.handleScenePhase(.background)
+        await h.model.handleScenePhase(.active)
+        XCTAssertEqual(h.model.mode, .runtime)
+        XCTAssertEqual(h.audio.resumeCount, 1)
+        XCTAssertEqual(engine.connectCount, 2)
+        XCTAssertEqual(h.model.coordinator?.isSuspended, false)
+        XCTAssertEqual(h.idleTimer.current, true)
+    }
+
+    func testIdleTimerEnabledOnlyInRuntime() async {
+        let setup = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { setup.cleanup() }
+        await setup.model.bootstrap()
+        await setup.model.handleScenePhase(.active)
+        XCTAssertEqual(setup.idleTimer.current, false)
+        XCTAssertEqual(setup.model.mode, .setup(.welcome))
+
+        let runtime = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { runtime.cleanup() }
+        await runtime.model.bootstrap()
+        await waitForRuntime(runtime.model)
+        XCTAssertEqual(runtime.idleTimer.current, true)
+
+        await runtime.model.showSettingsFromRuntime()
+        XCTAssertEqual(runtime.model.mode, .settings)
+        XCTAssertEqual(runtime.idleTimer.current, false)
+
+        await runtime.model.enterRuntime()
+        await waitForRuntime(runtime.model)
+        XCTAssertEqual(runtime.idleTimer.current, true)
+    }
+
+    func testAudioInterruptionSetsNoticeAndResumes() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        let engine = h.engineFactory.engines[0]
+
+        h.audio.emit(event: .interrupted)
+        await waitUntilCondition { h.model.coordinator?.audioNotice == "音频中断，正在恢复…" }
+        XCTAssertEqual(h.model.coordinator?.isSuspended, true)
+        XCTAssertEqual(engine.finishCount, 1)
+
+        h.audio.emit(event: .resumed)
+        await waitUntilCondition { h.model.coordinator?.audioNotice == nil && engine.connectCount >= 2 }
+        XCTAssertEqual(h.audio.resumeCount, 1)
+        XCTAssertEqual(h.model.coordinator?.isSuspended, false)
+    }
+
+    func testAudioRouteChangeReconnectsEngineWithoutClearingCaptions() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        let engine = h.engineFactory.engines[0]
+        engine.send(.caption(CaptionSnapshot(id: UUID(), english: "Hello", chinese: "你好", isFinal: false)))
+        await waitUntilCondition { h.model.coordinator?.captions.count == 1 }
+
+        h.audio.emit(event: .routeChanged)
+        await waitUntilCondition { engine.finishCount == 1 && engine.connectCount == 2 }
+        XCTAssertEqual(h.model.coordinator?.captions.count, 1)
+        XCTAssertEqual(h.model.coordinator?.captions.first?.english, "Hello")
+    }
+
+    func testShowSettingsFromRuntimeSuspendsAndReturnsResumeOrRebuild() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        let firstEngine = h.engineFactory.engines[0]
+        let firstCoordinator = h.model.coordinator
+
+        await h.model.showSettingsFromRuntime()
+        XCTAssertEqual(h.model.mode, .settings)
+        XCTAssertEqual(h.audio.suspendCount, 1)
+        XCTAssertEqual(firstCoordinator?.isSuspended, true)
+        XCTAssertEqual(h.idleTimer.current, false)
+
+        await h.model.enterRuntime()
+        await waitForRuntime(h.model)
+        XCTAssertEqual(h.engineFactory.engines.count, 1)
+        XCTAssertEqual(h.audio.resumeCount, 1)
+        XCTAssertEqual(firstEngine.connectCount, 2)
+        XCTAssertEqual(h.model.coordinator?.isSuspended, false)
+
+        await h.model.showSettingsFromRuntime()
+        try? h.model.updatePolicy(AutoAnswerPolicy(
+            statementFlushDelay: 3.0,
+            maxParagraphDuration: 30,
+            maxParagraphChars: 1200,
+            contextCount: 4
+        ))
+        await h.model.enterRuntime()
+        await waitForRuntime(h.model)
+        XCTAssertEqual(h.engineFactory.engines.count, 2)
+        XCTAssertEqual(h.audio.startCount, 2)
+        XCTAssertTrue(h.model.coordinator !== firstCoordinator)
+    }
+
+    func testClearAllCredentialsDeletesKeysResetsSetupCompletedAndReturnsToSetup() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+
+        await h.model.clearAllCredentials()
+        XCTAssertEqual(h.backend.storedCount, 0)
+        XCTAssertFalse(h.configStore.config.setupCompleted)
+        XCTAssertEqual(h.model.mode, .setup(.welcome))
+        XCTAssertEqual(h.idleTimer.current, false)
+        XCTAssertTrue(h.model.xunfeiAppId.isEmpty)
+        XCTAssertTrue(h.model.xunfeiAPIKey.isEmpty)
+        XCTAssertTrue(h.model.xunfeiAPISecret.isEmpty)
+        XCTAssertTrue(h.model.llmAPIKey.isEmpty)
+        XCTAssertFalse(h.model.xunfeiConfigured)
+        XCTAssertFalse(h.model.llmConfigured)
+    }
+
+    func testResetCurrentSessionClearsCaptionsAndAnswersOnly() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        let engine = h.engineFactory.engines[0]
+        engine.send(.caption(CaptionSnapshot(id: UUID(), english: "Hello", chinese: "你好", isFinal: false)))
+        await waitUntilCondition { h.model.coordinator?.captions.count == 1 }
+
+        h.model.resetCurrentSession()
+        XCTAssertEqual(h.model.coordinator?.captions.count, 0)
+        XCTAssertEqual(h.model.coordinator?.answers.count, 0)
+        XCTAssertEqual(h.backend.storedCount, 4)
+        XCTAssertTrue(h.configStore.config.setupCompleted)
+        XCTAssertEqual(h.model.mode, .runtime)
+    }
+}

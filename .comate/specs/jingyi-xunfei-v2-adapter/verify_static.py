@@ -197,7 +197,7 @@ check("all Swift files pass delimiter/string/comment structure scan", not scan_e
 # ---------------------------------------------------------------- 3. audits
 allowed_imports = {
     "Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation",
-    "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"
+    "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"
 }
 bad_imports: list[str] = []
 for path in swift_files:
@@ -555,7 +555,7 @@ total_test_methods = 0
 for path in swift_files:
     if path.relative_to(ROOT).parts[0] == "JingYiTests":
         total_test_methods += len(re.findall(r"\bfunc\s+test[A-Za-z0-9_]+\s*\(", read(path)))
-check("total Swift test method count includes V2 tests", total_test_methods >= 400, f"count={total_test_methods}")
+check("total Swift test method count includes V2 tests", total_test_methods >= 450, f"count={total_test_methods}")
 
 # ---------------------------------------------------------------- result
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed (Swift test methods discovered: {total_test_methods}, Swift files: {len(swift_files)})")

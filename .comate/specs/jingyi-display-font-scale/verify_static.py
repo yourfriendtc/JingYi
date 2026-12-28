@@ -180,7 +180,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 3. audits
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"}
 bad_imports: list[str] = []
 for path in swift_files:
     for match in re.finditer(r"(?m)^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", read(path)):
@@ -392,17 +392,26 @@ check(
 # ---------------------------------------------------------------- 8. RootView assertions
 root_file = read(ROOT / "JingYi/App/RootView.swift")
 check(
-    "RootView: shared store + DEBUG -showDisplaySettings route + Release placeholder",
-    "@State private var displaySettings: DisplaySettingsStore" in root_file
-    and "DisplaySettingsStore()" in root_file
-    and 'ProcessInfo.processInfo.arguments.contains("-showDisplaySettings")' in root_file
-    and "DisplaySettingsView(store: displaySettings)" in root_file
-    and "SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)" in root_file
-    and "AutoSessionCoordinator(" in root_file
-    and "MockLLMClient()" in root_file
-    and "#if DEBUG" in root_file
-    and "#else" in root_file
-    and 'Text("静译")' in root_file,
+    "RootView: AppModel-driven root + DEBUG -showDisplaySettings/-showDemoStage routes + no Release mock",
+    all(token in root_file for token in (
+        "@State private var model: AppModel",
+        "AppModel()",
+        "SetupFlowView(model: model)",
+        "SettingsHomeView(model: model)",
+        "SubtitleStageView(",
+        "AppScenePhase(phase)",
+        "@State private var displaySettings: DisplaySettingsStore",
+        "DisplaySettingsStore()",
+        'ProcessInfo.processInfo.arguments.contains("-showDisplaySettings")',
+        'ProcessInfo.processInfo.arguments.contains("-showDemoStage")',
+        "DisplaySettingsView(store: displaySettings)",
+        "SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)",
+        "AutoSessionCoordinator(",
+        "MockLLMClient()",
+        "#if DEBUG",
+        "#else",
+    ))
+    and 'Text("静译")' not in root_file,
 )
 check(
     "settings page entry stays inside DEBUG branch; stage unchanged in DEBUG",
@@ -451,7 +460,7 @@ total_test_methods = 0
 for path in swift_files:
     if path.relative_to(ROOT).parts[0] == "JingYiTests":
         total_test_methods += len(re.findall(r"\bfunc\s+test[A-Za-z0-9_]+\s*\(", read(path)))
-check("total Swift test method count includes 14 new display tests", total_test_methods >= 268, f"count={total_test_methods}")
+check("total Swift test method count includes 14 new display tests", total_test_methods >= 450, f"count={total_test_methods}")
 
 # ---------------------------------------------------------------- result
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed (Swift test methods discovered: {total_test_methods}, Swift files: {len(swift_files)})")

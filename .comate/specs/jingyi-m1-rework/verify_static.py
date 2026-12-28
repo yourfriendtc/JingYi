@@ -203,7 +203,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 3. import / silent / secret audits
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers", "Security", "UIKit"}
 bad_imports: list[str] = []
 for path in swift_files:
     for match in re.finditer(r"(?m)^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", read(path)):
@@ -410,7 +410,7 @@ for rel, methods in REQUIRED_TESTS.items():
             missing_tests.append(f"{rel}: {method}")
 check("rework test methods exist", not missing_tests, repr(missing_tests))
 check("no stale test name testQuestionContextKeepsLastFourEarlierFinalsThenPending", "testQuestionContextKeepsLastFourEarlierFinalsThenPending" not in read(ROOT / "JingYiTests/ParagraphAggregatorTests.swift"))
-check("test method count grew after rework", total_test_methods >= 195, f"count={total_test_methods}")
+check("test method count grew after rework", total_test_methods >= 450, f"count={total_test_methods}")
 
 docs_text = read(DOCS_05)
 heading = "## 2. System Prompt（原样使用）"

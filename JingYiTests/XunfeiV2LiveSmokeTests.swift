@@ -4,15 +4,17 @@ import XCTest
 /// Gated live smoke test for Xunfei V2.
 /// Default: skipped. Provide credentials/audio via local environment variables only (never commit secrets):
 ///   XUNFEI_V2_APP_ID, XUNFEI_V2_API_KEY, XUNFEI_V2_API_SECRET, XUNFEI_V2_TEST_PCM_PATH
+/// Also accepts `TEST_RUNNER_`-prefixed copies for xcodebuild test runner forwarding.
 /// PCM format: 16 kHz, 16-bit signed LE, mono raw PCM; short English speech.
+/// Diagnostics print only redacted handshake status, frame counts and sanitized error codes/messages.
 final class XunfeiV2LiveSmokeTests: XCTestCase {
 
     func testLiveShortEnglishAudioReceivesASRAndTransFrames() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let appId = environment["XUNFEI_V2_APP_ID"], !appId.isEmpty,
-              let apiKey = environment["XUNFEI_V2_API_KEY"], !apiKey.isEmpty,
-              let apiSecret = environment["XUNFEI_V2_API_SECRET"], !apiSecret.isEmpty,
-              let pcmPath = environment["XUNFEI_V2_TEST_PCM_PATH"], !pcmPath.isEmpty else {
+        guard let appId = environmentValue("XUNFEI_V2_APP_ID", in: environment),
+              let apiKey = environmentValue("XUNFEI_V2_API_KEY", in: environment),
+              let apiSecret = environmentValue("XUNFEI_V2_API_SECRET", in: environment),
+              let pcmPath = environmentValue("XUNFEI_V2_TEST_PCM_PATH", in: environment) else {
             throw XCTSkip("未提供真实讯飞 V2 凭证/测试音频（XUNFEI_V2_APP_ID / XUNFEI_V2_API_KEY / XUNFEI_V2_API_SECRET / XUNFEI_V2_TEST_PCM_PATH），跳过真实冒烟测试")
         }
 
@@ -56,15 +58,23 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
             Task { await engine.disconnect() }
         }
 
+        logDiagnostic("handshake=connecting pcmBytes=\(pcmData.count)")
         do {
             try await engine.connect()
         } catch let error as XunfeiV2EngineError {
-            XCTFail("真实握手失败：\(error.userMessage)。若英文→中文返回额外错误，停止并报告，不切换其他方案。")
+            let summary = redactedErrorSummary(error)
+            logDiagnostic("handshake=failure \(summary) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")
+            XCTFail("真实握手失败：\(summary)。若英文→中文返回额外错误，停止并报告，不切换其他方案。")
             return
         } catch {
+            logDiagnostic("handshake=failure other(redacted) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")
             XCTFail("真实握手失败（已脱敏）")
             return
         }
+
+        await Task.yield()
+        let handshakeState = recorder.states.contains(.listening) ? "listening" : "connected"
+        logDiagnostic("handshake=success state=\(handshakeState)")
 
         var offset = 0
         var sequence: UInt64 = 0
@@ -84,11 +94,63 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 40_000_000)
         }
 
+        // 给服务端留出返回 trans 帧的时间；超时后继续结束并报告脱敏计数。
+        let transDeadline = Date().addingTimeInterval(3.0)
+        while engine.receivedTransFrameCount == 0 && Date() < transDeadline {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+
         await engine.finish()
         try? await Task.sleep(nanoseconds: 500_000_000)
 
-        XCTAssertTrue(recorder.states.contains(.listening), "握手应成功（extra_func.trans.code == 0）")
-        XCTAssertGreaterThanOrEqual(engine.receivedASRFrameCount, 1, "真实接口应至少返回一条 res_type=asr 帧")
-        XCTAssertGreaterThanOrEqual(engine.receivedTransFrameCount, 1, "真实接口应至少返回一条 res_type=trans 帧；若始终没有 trans 帧，请停止并报告，不切换方案")
+        let asrFrames = engine.receivedASRFrameCount
+        let transFrames = engine.receivedTransFrameCount
+        let listening = recorder.states.contains(.listening)
+        logDiagnostic("result handshakeListening=\(listening) asrFrames=\(asrFrames) transFrames=\(transFrames)")
+        if let failedMessage = recorder.states.reversed().compactMap({ state -> String? in
+            if case .failed(let message) = state {
+                return message
+            }
+            return nil
+        }).first {
+            logDiagnostic("engineState=failed message=\(failedMessage)")
+        }
+
+        XCTAssertTrue(listening, "握手应成功（extra_func.trans.code == 0）")
+        XCTAssertGreaterThanOrEqual(engine.receivedASRFrameCount, 1, "真实接口应至少返回一条 res_type=asr 帧（asrFrames=\(asrFrames) transFrames=\(transFrames)）")
+        XCTAssertGreaterThanOrEqual(engine.receivedTransFrameCount, 1, "真实接口应至少返回一条 res_type=trans 帧；若始终没有 trans 帧，请停止并报告，不切换方案（asrFrames=\(asrFrames) transFrames=\(transFrames)）")
+    }
+
+    private func environmentValue(_ name: String, in environment: [String: String]) -> String? {
+        if let value = environment[name], !value.isEmpty {
+            return value
+        }
+        if let value = environment["TEST_RUNNER_\(name)"], !value.isEmpty {
+            return value
+        }
+        return nil
+    }
+
+    private func redactedErrorSummary(_ error: XunfeiV2EngineError) -> String {
+        switch error {
+        case .transNotAvailable(let code):
+            let codeText = code.map(String.init) ?? "nil"
+            return "transNotAvailable code=\(codeText) message=\(error.userMessage)"
+        case .serverError(let code):
+            let codeText = sanitizedCode(code)
+            return "serverError code=\(codeText) message=\(error.userMessage)"
+        default:
+            return "message=\(error.userMessage)"
+        }
+    }
+
+    private func sanitizedCode(_ code: String?) -> String {
+        guard let code, !code.isEmpty else { return "nil" }
+        let allowed = code.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        return String(allowed.prefix(32))
+    }
+
+    private func logDiagnostic(_ message: String) {
+        print("XUNFEI_V2_LIVE_SMOKE \(message)")
     }
 }

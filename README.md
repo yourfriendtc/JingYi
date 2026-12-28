@@ -87,7 +87,7 @@
 | Xcode 16+ 打开工程 / `xcodebuild build` | 已在 Codemagic（Xcode 16.4）实际通过（0f8c40e、fb41bfc、9fac131）；M3 改动（`f161152`、`9fac131`）App target 与测试 target 均已编译通过；M4 新代码（NaturalLanguage/UniformTypeIdentifiers、`@Observable` store、SwiftUI 知识库视图）已随 `56f3ea0` 编译通过；V2 新代码（CryptoKit HMAC<Insecure.SHA1>、URLSessionWebSocketTask、假 socket 单测）尚未经 Xcode 编译 | 本机 Mac 打开工程仍未直接验证 |
 | `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 + 修复轮 2 + 显示设置 14 + M3 离线 57 + M4 离线 58 + V2 29 + M5 49 = 461） | **0f8c40e 时 254/254 已通过；显示设置 14 个测试在 `fb41bfc` 新构建中随 `TEST SUCCEEDED` 通过；M3 新增 64、移除旧舞台 7，全仓 325 个测试方法，`9fac131` 新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）；M4 新增/更新 58 个测试方法后全仓 383，`56f3ea0` 新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）；V2 新增 29 个测试方法（含 1 个默认跳过真实冒烟）后全仓 412、88 个 Swift 文件；M5 新增 49 个测试方法后全仓 461、108 个 Swift 文件，Codemagic 新构建待验证** | 2026-12-28 Codemagic 实际运行 |
 | 讯飞同声传译 英文→中文真实接口 / 真实脱敏 fixture（当前产品页为 **V2.0**） | **V2 独立 adapter 离线实现、静态校验通过；真实连接/脱敏 fixture 待验证（需 Mac + 凭证 + 短英文 PCM）** | M1/M2 的 V1 `XunfeiAuth`/`XunfeiWireModels` 保持占位不变；新增独立 `JingYi/Engines/XunfeiV2/`（endpoint/参数/HMAC-SHA1/40ms 二进制/5s 协议级 ping/`{"end":true}`/seg_id-segId/tts 忽略）；真实短英文测试 `XunfeiV2LiveSmokeTests` 默认 `XCTSkip`；未接真实接口，未伪造真实脱敏 fixture；若 `lang=en`/`target_lang=cn` 返回额外错误或无 trans 帧立即停止报告、不切换方案；`codec=pcm` vs `audio_encode` 待实测 |
-| 讯飞 V2 真实短英文测试 + 脱敏 fixture（`XunfeiV2RedactedFixtures.swift`） | **待用户 Mac/凭证环境执行** | 当前环境无真实凭证/测试音频/Mac；运行方式：设置环境变量 `XUNFEI_V2_APP_ID`/`XUNFEI_V2_API_KEY`/`XUNFEI_V2_API_SECRET`/`XUNFEI_V2_TEST_PCM_PATH` 后运行 `XunfeiV2LiveSmokeTests`；成功后人工脱敏保存 fixture（不含 sid/密钥/完整请求串/个人音频） |
+| 讯飞 V2 真实短英文测试 + 脱敏 fixture（`XunfeiV2RedactedFixtures.swift`） | **待用户触发 Codemagic `Xunfei V2 Live Smoke` 或本地 Mac 执行** | 当前环境无真实网络执行；Codemagic 变量组 `xunfei_live` 需用户在 Codemagic 创建（`XUNFEI_V2_APP_ID`/`XUNFEI_V2_API_KEY`/`XUNFEI_V2_API_SECRET`）；workflow 自动生成短英文 PCM 并仅跑 `XunfeiV2LiveSmokeTests`；成功后人工脱敏保存 fixture（不含 sid/密钥/完整请求串/个人音频） |
 | 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机运行）** | 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过；未在真机/模拟器实际运行音频采集 |
 | 临时字幕舞台与双栏回答列（Mock 演示布局/自动滚动/演示模式标识/来源标签/`（已暂停）`/字号缩放） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`MockLLMClient`/`AutoSessionCoordinator` 单元测试与静态校验通过；未在模拟器做人工视觉验收 |
 | DeepSeek 流式 Chat Completions（真实接口 / 测试连接；默认模型 `deepseek-flash`，可选 `deepseek-v4-pro`，Base URL `https://api.deepseek.com`；DeepSeek 模型关闭 thinking） | **待验证（需 Mac + API Key）** | M3 已实现 `OpenAICompatibleLLMClient`（真实 SSE 解析，URLProtocol 桩测试）并按 2026-12-27 官方文档更新默认模型；M3 修正仅对 `deepseek-flash`/`deepseek-v4-pro` 发送 `thinking: {"type":"disabled"}`（请求体单测覆盖）；未接真实 Key 与真实接口；真实 thinking disabled 行为待真实请求确认；M4 已接入本地备课检索与来源校验，真实端到端待验证 |
@@ -299,9 +299,17 @@ xcodebuild -project JingYi.xcodeproj -scheme JingYi \
 
 也可以直接 `open JingYi.xcodeproj`，选择任一 iPad 模拟器后 Cmd+R / Cmd+U。
 
-### 讯飞 V2 真实短英文冒烟测试（手动，默认跳过）
+### 讯飞 V2 真实短英文冒烟测试（默认跳过）
 
-当前环境未执行真实讯飞 V2 测试，也未保存真实脱敏 fixture。在 Mac 上准备 16 kHz/16-bit/mono 短英文 PCM 后，通过本地环境变量运行（**不要写入代码或提交密钥**）：
+当前环境未执行真实讯飞 V2 测试，也未保存真实脱敏 fixture。
+
+**Codemagic 方式（推荐，无需把密钥发到聊天）**：在 Codemagic 的 Environment variables 中新建变量组 `xunfei_live`，加入 `XUNFEI_V2_APP_ID`、`XUNFEI_V2_API_KEY`、`XUNFEI_V2_API_SECRET`；然后到 Codemagic → Start new build → 选择 workflow **`Xunfei V2 Live Smoke`**（`codemagic.yaml` 中 workflow id `xunfei-v2-live-smoke`）。该 workflow 使用 Xcode 16.4、`mac_mini_m2`，会：
+- 用 macOS `say` 生成约 5–8 秒英文短语音，`afconvert` 转 16 kHz/16-bit/mono WAV，再由 Python `wave` 提取 raw PCM 到 `live-fixture/sample.pcm`；
+- 选择可用 iPad 模拟器，设置 `XUNFEI_V2_TEST_PCM_PATH`（同时传递 `TEST_RUNNER_` 前缀副本），仅运行 `xcodebuild -only-testing:JingYiTests/XunfeiV2LiveSmokeTests test`；
+- 不打印密钥或完整签名 URL，不保存 TTS 音频（生成后删除 AIFF/WAV，测试后删除 live-fixture）；
+- 测试日志只输出脱敏的握手状态、ASR/trans 帧计数与错误码/消息（便于判断 35020、35032、35002 或「没有 trans 帧」）；成功后保留 `ci-logs/xunfei-v2-live-smoke.log` 与 `XunfeiV2LiveSmokeResults.xcresult` 作为 artifact。现有 `ios-simulator-test` workflow 未改动。
+
+**本地 Mac 方式**：准备 16 kHz/16-bit/mono 短英文 PCM 后，通过本地环境变量运行（**不要写入代码或提交密钥**）：
 
 ```bash
 export XUNFEI_V2_APP_ID='<你的 AppID>'

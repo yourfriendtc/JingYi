@@ -42,3 +42,87 @@ workflows:
     artifacts:
       - ci-logs/*.log
       - TestResults.xcresult
+
+  xunfei-v2-live-smoke:
+    name: Xunfei V2 Live Smoke
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      groups: [xunfei_live]
+      xcode: 16.4
+    scripts:
+      - name: Validate xunfei_live environment variables
+        script: |
+          if [ -z "${XUNFEI_V2_APP_ID:-}" ] || [ -z "${XUNFEI_V2_API_KEY:-}" ] || [ -z "${XUNFEI_V2_API_SECRET:-}" ]; then
+            echo "Missing xunfei_live environment variables: XUNFEI_V2_APP_ID / XUNFEI_V2_API_KEY / XUNFEI_V2_API_SECRET"
+            exit 1
+          fi
+          echo "xunfei_live environment variables are present (values redacted)"
+      - name: Generate short English PCM fixture
+        script: |
+          set -euo pipefail
+          mkdir -p live-fixture ci-logs
+          cleanup_generation() {
+            rm -f live-fixture/sample.aiff live-fixture/sample.wav
+          }
+          trap cleanup_generation EXIT
+          TEXT="Why does sleep matter for memory? Sleep helps the brain consolidate new information."
+          if ! say -v Samantha -r 140 -o live-fixture/sample.aiff "$TEXT"; then
+            say -r 140 -o live-fixture/sample.aiff "$TEXT"
+          fi
+          afconvert -f WAVE -d LEI16@16000 -c 1 live-fixture/sample.aiff live-fixture/sample.wav
+          python3 - <<'PY'
+          import wave
+          with wave.open('live-fixture/sample.wav', 'rb') as w:
+              assert w.getnchannels() == 1, w.getnchannels()
+              assert w.getsampwidth() == 2, w.getsampwidth()
+              assert w.getframerate() == 16000, w.getframerate()
+              pcm = w.readframes(w.getnframes())
+          with open('live-fixture/sample.pcm', 'wb') as f:
+              f.write(pcm)
+          seconds = len(pcm) / 32000.0
+          print(f"Generated PCM: {len(pcm)} bytes (~{seconds:.2f}s, 16kHz/16-bit/mono)")
+          if not (3.0 <= seconds <= 12.0):
+              raise SystemExit("Generated speech duration out of expected range")
+          PY
+          rm -f live-fixture/sample.aiff live-fixture/sample.wav
+          ls -l live-fixture/sample.pcm
+      - name: Run Xunfei V2 live smoke test on iPad simulator
+        script: |
+          set -o pipefail
+          mkdir -p ci-logs
+          cleanup_fixture() {
+            rm -rf live-fixture
+          }
+          trap cleanup_fixture EXIT
+          UDID=$(xcrun simctl list devices available --json | jq -r '[.devices[][] | select(.isAvailable == true) | select(.name | test("^iPad"))][0].udid // empty')
+          if [ -z "$UDID" ]; then
+            echo "No available iPad simulator found"
+            exit 1
+          fi
+          echo "Using iPad simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b || exit 1
+          export XUNFEI_V2_TEST_PCM_PATH="$PWD/live-fixture/sample.pcm"
+          export TEST_RUNNER_XUNFEI_V2_APP_ID="$XUNFEI_V2_APP_ID"
+          export TEST_RUNNER_XUNFEI_V2_API_KEY="$XUNFEI_V2_API_KEY"
+          export TEST_RUNNER_XUNFEI_V2_API_SECRET="$XUNFEI_V2_API_SECRET"
+          export TEST_RUNNER_XUNFEI_V2_TEST_PCM_PATH="$XUNFEI_V2_TEST_PCM_PATH"
+          rm -rf XunfeiV2LiveSmokeResults.xcresult
+          xcodebuild \
+            -project JingYi.xcodeproj \
+            -scheme JingYi \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath DerivedData \
+            -resultBundlePath XunfeiV2LiveSmokeResults.xcresult \
+            -only-testing:JingYiTests/XunfeiV2LiveSmokeTests \
+            test 2>&1 | tee ci-logs/xunfei-v2-live-smoke.log
+          status=$?
+          if [ "$status" -eq 0 ] && grep -q "testLiveShortEnglishAudioReceivesASRAndTransFrames.*skipped" ci-logs/xunfei-v2-live-smoke.log; then
+            echo "Live smoke test was skipped; xunfei_live variables were not delivered to the test runner"
+            exit 1
+          fi
+          exit $status
+    artifacts:
+      - ci-logs/xunfei-v2-live-smoke.log
+      - XunfeiV2LiveSmokeResults.xcresult

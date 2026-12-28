@@ -8,9 +8,13 @@ import Observation
 @MainActor
 @Observable
 final class AutoSessionCoordinator {
+    static let questionDedupWindow: TimeInterval = 60
+
     @ObservationIgnored private let engine: SpeechTranslationEngine
     let pipeline: AnswerPipeline
     @ObservationIgnored private let aggregator: ParagraphAggregator
+    @ObservationIgnored private let scheduler: SessionScheduling
+    @ObservationIgnored private var recentAnsweredQuestions: [(normalized: String, at: Date)] = []
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     private let maxStoredCaptions = 50
 
@@ -33,15 +37,20 @@ final class AutoSessionCoordinator {
     ) {
         self.engine = engine
         self.isDemo = isDemo
+        let resolvedScheduler = scheduler ?? TaskSessionScheduler()
+        self.scheduler = resolvedScheduler
         self.pipeline = AnswerPipeline(
             client: llmClient,
             candidatesProvider: candidatesProvider,
             retryDelay: retryDelay,
             sleep: retrySleep
         )
-        self.aggregator = ParagraphAggregator(policy: policy, scheduler: scheduler)
+        self.aggregator = ParagraphAggregator(policy: policy, scheduler: resolvedScheduler)
         self.aggregator.onProposal = { [weak self] proposal in
             self?.handle(proposal)
+        }
+        self.pipeline.onAnswerCompleted = { [weak self] answer in
+            self?.recordAnsweredQuestion(answer)
         }
     }
 
@@ -92,6 +101,7 @@ final class AutoSessionCoordinator {
         captions.removeAll()
         aggregator.reset()
         pipeline.reset()
+        recentAnsweredQuestions.removeAll()
         connectionState = .connecting
         startEventLoopIfNeeded()
         do {
@@ -140,6 +150,7 @@ final class AutoSessionCoordinator {
         audioNotice = nil
         aggregator.reset()
         pipeline.reset()
+        recentAnsweredQuestions.removeAll()
         connectionState = .idle
     }
 
@@ -171,6 +182,13 @@ final class AutoSessionCoordinator {
     }
 
     private func ingest(_ snapshot: CaptionSnapshot) {
+        if isAnswerEcho(snapshot.english) {
+            if let index = captions.firstIndex(where: { $0.id == snapshot.id }),
+               !captions[index].isFinal {
+                captions.remove(at: index)
+            }
+            return
+        }
         if let index = captions.firstIndex(where: { $0.id == snapshot.id }) {
             // isFinal == true 的快照稳定后不可再被更新，也不重复 ingest。
             guard !captions[index].isFinal else { return }
@@ -203,6 +221,9 @@ final class AutoSessionCoordinator {
 
     /// ParagraphAggregator 回调：同步解析 context 并入队（不 await LLM）。
     private func handle(_ proposal: AnswerProposal) {
+        if proposal.kind == .question, isDuplicateQuestion(proposal.targetEnglish) {
+            return
+        }
         let context: [ContextCaption] = proposal.contextCaptionIDs.compactMap { id in
             guard let caption = captions.first(where: { $0.id == id }) else { return nil }
             return ContextCaption(english: caption.english, chinese: caption.chinese)
@@ -217,6 +238,47 @@ final class AutoSessionCoordinator {
             createdAt: Date()
         )
         pipeline.enqueue(job)
+    }
+
+    // MARK: - Answer echo / duplicate question suppression
+
+    private func isAnswerEcho(_ english: String) -> Bool {
+        guard let current = pipeline.currentFinalAnswer, !current.english.isEmpty else { return false }
+        return RuntimeTextSimilarity.isEcho(captionEnglish: english, answerEnglish: current.english)
+    }
+
+    private func isDuplicateQuestion(_ english: String) -> Bool {
+        let normalized = RuntimeTextNormalizer.normalize(english)
+        guard !normalized.isEmpty else { return false }
+        let now = scheduler.now()
+        pruneRecentQuestions(now: now)
+        if recentAnsweredQuestions.contains(where: {
+            RuntimeTextSimilarity.isSimilarNormalized(normalized, $0.normalized)
+        }) {
+            return true
+        }
+        return pipeline.answers.contains { answer in
+            guard answer.kind == .question,
+                  answer.status == .queued || answer.status == .streaming else {
+                return false
+            }
+            return RuntimeTextSimilarity.isSimilar(answer.targetEnglish, english)
+        }
+    }
+
+    private func recordAnsweredQuestion(_ answer: AIAnswer) {
+        guard answer.kind == .question, answer.status == .completed else { return }
+        let normalized = RuntimeTextNormalizer.normalize(answer.targetEnglish)
+        guard !normalized.isEmpty else { return }
+        let now = scheduler.now()
+        pruneRecentQuestions(now: now)
+        if !recentAnsweredQuestions.contains(where: { $0.normalized == normalized }) {
+            recentAnsweredQuestions.append((normalized: normalized, at: now))
+        }
+    }
+
+    private func pruneRecentQuestions(now: Date) {
+        recentAnsweredQuestions.removeAll { now.timeIntervalSince($0.at) > Self.questionDedupWindow }
     }
 
     private func startEventLoopIfNeeded() {

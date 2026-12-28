@@ -485,7 +485,7 @@ check(
         "@Observable",
         "final class AutoSessionCoordinator",
         "let pipeline: AnswerPipeline",
-        "ParagraphAggregator(policy: policy, scheduler: scheduler)",
+        "ParagraphAggregator(policy: policy, scheduler: resolvedScheduler)",
         "self.aggregator.onProposal = { [weak self] proposal in",
         "pipeline.enqueue(job)",
         "var visibleCaptions: [CaptionSegment]",

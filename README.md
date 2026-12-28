@@ -65,6 +65,12 @@
   - 设置页：`SettingsHomeView` 状态摘要/「开始全自动字幕」/讯飞同传设置/AI 回答设置/备课知识库/自动回答规则/显示设置/隐私与数据/使用说明；设置页始终可「清除全部密钥」（二次确认，删除四项并回向导）；`KnowledgeBaseView`/`DisplaySettingsView` 增加 `embedded` 参数供设置页/向导嵌入（默认仍保留 `NavigationStack`）；向导第 6 步含专注模式/引导式访问说明与全屏字幕预览；
   - DEBUG：`-showDemoStage`（Mock 翻译 + Mock LLM，`演示模式`）与 `-showKnowledgeBase`/`-showDisplaySettings` 直达参数仅存在于 `#if DEBUG`；Release 无 Mock/调试入口；正式流程不进入 Mock；
   - 测试：新增 `KeychainStoreTests`（8）、`AppConfigStoreTests`（7）、`ConnectionTestingTests`（12）、`AppModelTests`（20）、`AutoSessionCoordinatorTests` +2，共 49 个测试方法；全仓 **461** 个测试方法、108 个 Swift 文件；9 个静态校验脚本全部通过（M5 40 / V2 23 / M4 33 / M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。**真实 Keychain 后端、真实麦克风测试连接、真实 V2/DeepSeek 测试连接、模拟器/真机人工视觉验收与 Codemagic 新构建均待验证**。
+- **运行态答案回声 / 重复问题抑制（2026-12-29，静态校验通过；Codemagic 新构建待验证）**：
+  - 新增纯本地 `JingYi/Session/RuntimeTextGuard.swift`（仅 Foundation，无联网/声纹/第三方依赖）：`RuntimeTextNormalizer` 小写、去标点、压空白（CJK 按字符 token）；`RuntimeTextSimilarity` 提供高相似（token overlap ≥ 0.8 或 Jaccard ≥ 0.75）、答案回声（规范化相等或字幕 ≥ 3 token/≥ 12 字符且 ≥ 80% token 包含于答案英文）与显著不同判定；
+  - `AutoSessionCoordinator.ingest` 对每个新到英文识别文本先做回声比较：命中当前 completed 最终答案的英文正文时，不写入字幕（移除同 id 非 final 部分）、不进入聚合器、不生成 `AnswerJob`、不调用 LLM、不替换当前答案；
+  - 近期已回答英文问句 60 秒内相同/高相似（或与 queued/streaming 活跃问句高相似）不重复生成回答，当前最终答案保留；仅 completed question 记录时间（失败/取消不记录，切后台取消后仍可再次提问）；`start()`/`resetSession()` 清空记录；
+  - `AnswerPipeline` 新增 `displayedAnswerID`/`currentFinalAnswer`/`onAnswerCompleted`：只有显著不同的 completed 最终答案才替换当前展示答案；streaming、failed、cancelled 不替换（failed 仅在无 completed 时作为兜底错误行）；相似 completed 保留旧答案并仍保存在历史中；既有最终答案展示、字号 30/28 与 25/23、45/55 布局、退出设置后重建、退出程序按钮保持不变；
+  - 测试：新增 `RuntimeTextGuardTests`（5）、`AutoSessionCoordinatorTests` +5、`AnswerPipelineTests` +2，全仓 **490** 个测试方法、110 个 Swift 文件；10 个静态校验脚本全部通过（新增 `jingyi-runtime-echo-guard` 11 项）；**Codemagic `iOS Simulator Build and Test` 与 `iOS Unsigned IPA` 新构建待验证**。
 - **仍待验证（保持）**：真机/模拟器实际音频采集（麦克风权限、`AVAudioConverter` 重采样、中断/路由/后台挂起恢复）；真实讯飞同声传译 **V2.0** 真实连接（endpoint/签名/握手字段/ASR/trans 字段以官方文档与真实脱敏 fixture 为准，`utc` 已按复核补 `T`、ping 已改为协议级，`codec` vs `audio_encode` 实测，真实短英文测试与脱敏 fixture 待用户 Mac/凭证环境执行；若英文→中文返回额外错误或无 trans 帧立即停止报告、不换方案）；真实 DeepSeek（或兼容服务）流式请求、测试连接与 401/402/429 真实行为、thinking disabled 真实响应；知识库/设置页与双栏舞台的模拟器人工视觉验收（自动换行/滚底/`（已暂停）`/演示模式/导入/测试检索）；`NLEmbedding` 真实语义召回质量；GitHub Actions 为外部 runner 容量问题，最终验收以 Codemagic 实际结果为准。
 - **未开始 / 待验证**：真实讯飞 V2 脱敏 fixture（真实 live smoke 已于 2026-12-28 10:58:27 UTC 通过，目前 1 条短英文、1 条 trans 样本）；真实 DeepSeek 测试连接/流式接口与 thinking disabled 真实响应；真实 Keychain/麦克风/全屏隐藏手势/音频中断路由人工验证；M6 加固与真机验收。
 

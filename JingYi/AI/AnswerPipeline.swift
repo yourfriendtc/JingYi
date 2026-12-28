@@ -24,6 +24,9 @@ final class AnswerPipeline {
     @ObservationIgnored private var queue = AnswerJobQueue()
     @ObservationIgnored private var workerTask: Task<Void, Never>?
     @ObservationIgnored private var workerGeneration: UInt64 = 0
+    @ObservationIgnored private var displayedAnswerID: UUID?
+    /// completed 最终答案回调（供协调器记录已答问句）。
+    @ObservationIgnored var onAnswerCompleted: (@MainActor (AIAnswer) -> Void)?
 
     private(set) var answers: [AIAnswer] = []
     private(set) var runningJobID: UUID?
@@ -43,7 +46,23 @@ final class AnswerPipeline {
     }
 
     var visibleAnswers: [AIAnswer] {
-        Array(answers.filter(AnswerPresentation.isVisible).suffix(Self.visibleAnswerLimit))
+        if let id = displayedAnswerID,
+           let answer = answers.first(where: { $0.id == id }),
+           AnswerPresentation.isVisible(answer) {
+            return [answer]
+        }
+        return Array(answers.filter(AnswerPresentation.isVisible).suffix(Self.visibleAnswerLimit))
+    }
+
+    /// 当前展示的最终答案（仅 completed 且有正文），用于答案回声比较。
+    var currentFinalAnswer: AIAnswer? {
+        guard let id = displayedAnswerID,
+              let answer = answers.first(where: { $0.id == id }),
+              answer.status == .completed,
+              AnswerPresentation.hasBody(answer) else {
+            return nil
+        }
+        return answer
     }
 
     var pendingJobCount: Int { queue.pendingCount }
@@ -98,6 +117,7 @@ final class AnswerPipeline {
         _ = queue.removeAll()
         runningJobID = nil
         pausedErrorMessage = nil
+        displayedAnswerID = nil
         answers.removeAll()
     }
 
@@ -243,6 +263,23 @@ final class AnswerPipeline {
         answers[index].status = .completed
         answers[index].errorMessage = nil
         answers[index].completedAt = Date()
+
+        let newAnswer = answers[index]
+        let shouldReplace: Bool
+        if let current = currentFinalAnswer {
+            shouldReplace = RuntimeTextSimilarity.isSignificantlyDifferent(
+                currentEnglish: current.english,
+                currentChinese: current.chinese,
+                newEnglish: newAnswer.english,
+                newChinese: newAnswer.chinese
+            )
+        } else {
+            shouldReplace = true
+        }
+        if shouldReplace {
+            displayedAnswerID = id
+        }
+        onAnswerCompleted?(newAnswer)
     }
 
     private func markFailed(_ id: UUID, message: String) {
@@ -254,6 +291,15 @@ final class AnswerPipeline {
         answers[index].status = .failed
         answers[index].errorMessage = message
         answers[index].completedAt = Date()
+
+        // failed 不得替换已展示的 completed 最终答案；无 completed 时作为兜底错误行。
+        if displayedAnswerID == nil {
+            displayedAnswerID = id
+        } else if let displayedID = displayedAnswerID,
+                  let displayedIndex = answerIndex(for: displayedID),
+                  answers[displayedIndex].status != .completed {
+            displayedAnswerID = id
+        }
     }
 
     private func markCancelled(_ id: UUID) {

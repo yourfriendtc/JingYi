@@ -547,4 +547,55 @@ final class AnswerPipelineTests: XCTestCase {
         XCTAssertNotNil(answer.completedAt)
         XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [answer.id])
     }
+
+    // MARK: - Answer replacement rules
+
+    func testSimilarCompletedAnswerDoesNotReplaceCurrentFinalAnswer() async {
+        let client = FakeLLMClient(scripts: [
+            [generalAnswer(
+                zh: "有丝分裂产生两个体细胞，减数分裂产生四个生殖细胞。",
+                en: "Mitosis produces two body cells and meiosis produces four gametes."
+            )],
+            [generalAnswer(
+                zh: "有丝分裂产生两个体细胞。",
+                en: "Mitosis produces two body cells."
+            )]
+        ])
+        let pipeline = makePipeline(client: client)
+        let first = makeJob(english: "What is mitosis?")
+        let second = makeJob(english: "Explain mitosis.")
+
+        pipeline.enqueue(first)
+        await waitUntilCondition { pipeline.answers.first?.status == .completed }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [first.id])
+
+        pipeline.enqueue(second)
+        await waitUntilCondition {
+            pipeline.answers.count == 2 && pipeline.answers[1].status == .completed
+        }
+        XCTAssertEqual(pipeline.answers.count, 2)
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [first.id], "相似 completed 不替换当前答案")
+        XCTAssertEqual(pipeline.currentFinalAnswer?.id, first.id)
+    }
+
+    func testFailedAnswerDoesNotReplaceCompletedFinalAnswer() async {
+        let client = FakeLLMClient(scripts: [
+            [generalAnswer(zh: "旧回答", en: "Old answer")],
+            [.fail(.authentication)]
+        ])
+        let pipeline = makePipeline(client: client)
+        let first = makeJob(english: "Why one?")
+        let second = makeJob(english: "Why two?")
+
+        pipeline.enqueue(first)
+        await waitUntilCondition { pipeline.answers.first?.status == .completed }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [first.id])
+
+        pipeline.enqueue(second)
+        await waitUntilCondition {
+            pipeline.answers.count == 2 && pipeline.answers[1].status == .failed
+        }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [first.id], "failed 不替换已完成的最终答案")
+        XCTAssertEqual(pipeline.currentFinalAnswer?.id, first.id)
+    }
 }

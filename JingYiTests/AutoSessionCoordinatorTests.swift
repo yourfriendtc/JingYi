@@ -514,4 +514,207 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.captions.first?.english, "Hi")
         await coordinator.stop()
     }
+
+    // MARK: - Runtime answer echo / duplicate question suppression
+
+    func testAnswerEchoIsIgnoredAndDoesNotReplaceAnswerOrShowCaption() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(
+                zh: "有丝分裂产生两个体细胞，减数分裂产生四个生殖细胞。",
+                en: "Mitosis produces two body cells and meiosis produces four gametes."
+            )
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is mitosis?",
+            chinese: "什么是有丝分裂？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(client.requestCount, 1)
+        let currentAnswerID = coordinator.visibleAnswers.first?.id
+        XCTAssertEqual(currentAnswerID, coordinator.answers[0].id)
+
+        // 复述答案：规范化后与答案英文完全一致。
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "mitosis produces two body cells and meiosis produces four gametes",
+            chinese: "有丝分裂产生两个体细胞，减数分裂产生四个生殖细胞。",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1, "回声句不作为新字幕显示")
+        XCTAssertEqual(coordinator.answers.count, 1, "回声不生成新 AnswerJob")
+        XCTAssertEqual(client.requestCount, 1, "回声不调用 LLM")
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[0].id])
+
+        // 同一 id 的 partial 先显示、随后变成回声时移除，避免误显。
+        let echoID = UUID()
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: echoID,
+            english: "Some unrelated partial sentence",
+            chinese: "无关半句",
+            isFinal: false
+        )))
+        XCTAssertEqual(coordinator.captions.count, 2)
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: echoID,
+            english: "Mitosis produces two body cells.",
+            chinese: "有丝分裂产生两个体细胞。",
+            isFinal: false
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1, "回声 partial 被移除")
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(client.requestCount, 1)
+    }
+
+    func testDuplicateQuestionWithinWindowDoesNotRegenerateAnswer() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(zh: "睡眠帮助大脑巩固记忆。", en: "Sleep helps the brain consolidate memories."),
+            generalScript(zh: "细胞通过替换受损碱基修复 DNA。", en: "Cells repair DNA by replacing damaged bases.")
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(client.requestCount, 1)
+        let firstAnswerID = coordinator.answers[0].id
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID])
+
+        // 60 秒内相同/高相似问句：不重复生成回答，当前最终答案保留。
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "why does sleep matter for memory",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 2, "重复问句字幕仍正常显示")
+        XCTAssertEqual(coordinator.answers.count, 1, "重复问句不新增 AnswerJob")
+        XCTAssertEqual(client.requestCount, 1, "重复问句不调用 LLM")
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID])
+
+        // 超过 60 秒窗口后，同一问句可再次回答。
+        scheduler.advance(by: 61)
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 2 && coordinator.answers[1].status == .completed
+        }
+        XCTAssertEqual(client.requestCount, 2)
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[1].id])
+    }
+
+    func testNewQuestionStillGeneratesNewAnswer() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(zh: "睡眠帮助大脑巩固记忆。", en: "Sleep helps the brain consolidate memories."),
+            generalScript(zh: "细胞通过替换受损碱基修复 DNA。", en: "Cells repair DNA by replacing damaged bases.")
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "How do cells repair DNA damage?",
+            chinese: "细胞如何修复 DNA 损伤？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 2 && coordinator.answers[1].status == .completed
+        }
+        XCTAssertEqual(client.requestCount, 2)
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[1].id])
+        XCTAssertEqual(coordinator.visibleAnswers.first?.english, "Cells repair DNA by replacing damaged bases.")
+    }
+
+    func testFailedAnswerDoesNotReplaceCurrentFinalAnswer() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(zh: "睡眠帮助大脑巩固记忆。", en: "Sleep helps the brain consolidate memories."),
+            [.fail(.authentication)]
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        let firstAnswerID = coordinator.answers[0].id
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "How do cells repair DNA damage?",
+            chinese: "细胞如何修复 DNA 损伤？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 2 && coordinator.answers[1].status == .failed
+        }
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID], "failed 不得替换当前最终答案")
+    }
+
+    func testCancelledAnswerDoesNotReplaceCurrentFinalAnswer() async {
+        let engine = FakeTranslationEngine()
+        let scheduler = ManualSessionScheduler()
+        let gate = AsyncGate()
+        let client = FakeLLMClient(scripts: [
+            generalScript(zh: "睡眠帮助大脑巩固记忆。", en: "Sleep helps the brain consolidate memories."),
+            [.delta("<use>general</use><sources>none</sources><zh>新半成品</zh>"), .wait(gate)]
+        ])
+        let coordinator = makeCoordinator(engine: engine, client: client, scheduler: scheduler)
+        await coordinator.start()
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        let firstAnswerID = coordinator.answers[0].id
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "How do cells repair DNA damage?",
+            chinese: "细胞如何修复 DNA 损伤？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 2 &&
+            coordinator.answers[1].status == .streaming &&
+            coordinator.answers[1].chinese == "新半成品"
+        }
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID])
+
+        await coordinator.suspendForBackground()
+        XCTAssertEqual(coordinator.answers[1].status, .cancelled)
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID], "cancelled 不得替换当前最终答案")
+        gate.open()
+        await coordinator.stop()
+    }
 }

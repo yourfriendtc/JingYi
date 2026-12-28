@@ -1,6 +1,6 @@
 # 静译 iPad · M3 离线阶段（回答队列/管线、LLMClient、聚合器接入、AIAnswerColumn、Mock 演示链）总结
 
-日期：2026-12-27
+日期：2026-12-27（第三次 Codemagic 构建结果确认于 2026-12-28）
 范围：用户指定的 M3 离线阶段；**不接真实讯飞、不接真实 DeepSeek（无真实 Key）、不做 M4 检索/备课优先、不做 M5 设置/Keychain、不做真机验收**；不把 M1/M2 真机或真实接口项标为通过。
 前置事实：`fb41bfc` 的 Codemagic 构建已确认 `** TEST SUCCEEDED **`（字号功能自动化验证通过，人工视觉验收仍为待验证）；M3 开始前 HEAD 为 `a029457`，测试方法 268、Swift 文件 51。
 
@@ -70,14 +70,14 @@
 - **修复**：测试函数改为 `async throws`，两处循环改为 `for try await chunk in ...`（commit `f161152`）；`verify_static.py` 增加 1 项防回归断言（要求 `async throws` + `for try await` 且不存在 `for await chunk in`），M3 静态校验 33/34/28/57/22/50 全部通过。
 - **`f161152` 第二次 Codemagic 构建实际结果（用户提供日志，2026-12-27 16:27 UTC）**：环境为 Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器；构建通过、测试实际运行；325 个测试中 2 个失败（日志 `** TEST FAILED **`、退出码 65；粘贴日志未含 `Executed` 汇总行）：① `LLMClientTests.testStreamingSSEWithStubProtocol`（`AsyncLineSequence` 未保留 SSE 空行，多事件 SSE 被合并，`[DONE]` 前无 delta）；② `MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral`（`scriptedAnswer` 在整段 user prompt 中匹配关键词，候选资料含 mitosis 使 ATP 问句误判为 prepared）。
 - **第二次修复**：`OpenAICompatibleLLMClient` 改为逐字节 CR/LF/CRLF 切行并保留空行喂 `SSEDecoder`；`MockLLMClient` 新增 `targetEnglish(in:)` 仅对目标英文匹配关键词；EOF 测试改为两事件固件；M3 静态校验同步断言（M3 33 项，全部通过）。
-- **第三次 Codemagic 新构建实际结果：待验证**（尚未获得修复提交的新构建日志；未获得前不声称 `TEST SUCCEEDED`）。需在 Codemagic 的 `iOS Simulator Build and Test` 新构建中确认：构建通过、全部测试通过（静态发现 325）、日志 `TEST SUCCEEDED` 与 `Executed` 计数。
+- **`9fac131` 第三次 Codemagic 构建实际结果（用户提供日志片段，2026-12-28 01:12:59）**：环境为 Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器；日志显示 `Testing started completed`（55.008 秒）与 **`** TEST SUCCEEDED **`**，构建与测试运行完成。粘贴片段只含尾部结果行，未包含 `Executed … tests` 计数行，因此测试计数未在日志中直接看到（静态发现 325 个测试方法）。**M3 离线阶段已完成真实编译与全量单测**；真实 DeepSeek 接口/Key、真实讯飞 V2.0、真机音频、人工视觉验收仍为待验证。
 
 ## 6. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Codemagic 新构建（修复多事件 SSE 空行与 Mock 关键词误判后，预期 325 测试） | **待验证**（`f161152` 构建编译通过、测试运行、2 个失败已修复；等待第三次构建实际日志） |
-| Xcode 16.4 编译 M3 新增 Swift 代码（`URLSession.bytes(for:)` 逐字节切行、`@Observable` pipeline/coordinator、`AsyncGate`/`FakeLLMClient`、`URLProtocol` 桩测试、SwiftUI 双栏 `GeometryReader` 布局） | **App target 与全部测试文件已在 `f161152` 构建中编译通过；测试逻辑修复待第三次构建验证** |
+| Codemagic 新构建（`9fac131`，修复多事件 SSE 空行与 Mock 关键词误判后，含 M3 与默认模型改动） | **已确认 `** TEST SUCCEEDED **`**（2026-12-28 01:12:59 用户提供日志片段；粘贴片段未含 `Executed … tests` 计数行，静态发现 325 个测试方法） |
+| Xcode 16.4 编译 M3 新增 Swift 代码（`URLSession.bytes(for:)` 逐字节切行、`@Observable` pipeline/coordinator、`AsyncGate`/`FakeLLMClient`、`URLProtocol` 桩测试、SwiftUI 双栏 `GeometryReader` 布局） | **已通过**（`f161152` 编译通过、`9fac131` 构建与测试 `TEST SUCCEEDED`） |
 | 真实 DeepSeek（或 OpenAI 兼容服务）流式接口、测试连接、401/402/429 真实行为 | **待验证**（无真实 Key；本轮只用 `URLProtocol` 桩测试真实客户端） |
 | 真实备课检索与 `prepared`/`mixed` 来源标题映射（M3 `candidatesProvider` 默认为空，所有回答为 `AI 综合回答`） | M4 实现后验证（当前仅 Mock/单元测试覆盖三种标签） |
 | 双栏舞台、回答列（来源标签/`（已暂停）`/错误行/字号缩放/自动换行/滚底）、设置页的模拟器人工视觉验收 | **待验证**（未做人工验收） |

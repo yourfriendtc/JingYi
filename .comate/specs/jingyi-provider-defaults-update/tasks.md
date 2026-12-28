@@ -22,7 +22,7 @@
     - 5.1: 更新 `README.md`：M3 条目默认模型改为 `deepseek-flash`（可选 `deepseek-v4-pro`）；DeepSeek 验证矩阵与待验证清单更新；讯飞待验证第 1 条改为「同声传译 V2.0，真实 adapter 前以控制台 V2.0 文档为准，禁止照抄 V1 占位」；规格决策区记录本次覆盖（不修改 v1.2 原文）；静态校验项数与文件树同步
     - 5.2: 编写 `.comate/specs/jingyi-provider-defaults-update/summary.md`，如实记录修改文件、静态校验结果、未验证项与 Codemagic 状态
 
-- [ ] Task 6: 运行全部静态校验、提交推送并等待 Codemagic 新构建结果
+- [✓] Task 6: 运行全部静态校验、提交推送并等待 Codemagic 新构建结果
     - 6.1: 运行 M3/M2/display/rework/M1/M0 六个静态校验脚本，确认 0 失败并记录通过数与测试方法总数（预期 325）
     - 6.2: 提交本次改动并推送一次到 `main`；不修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，不轮询
-    - 6.3: 获取用户提供的 Codemagic 新构建日志，确认构建通过、全部测试通过并出现 `TEST SUCCEEDED` 与 `Executed` 计数，把实际结果写入 README/summary；未获得前保持「Codemagic 新构建结果待验证」，若日志暴露失败则修复后重跑静态校验并再推送一次（`b3681d8` 首次构建：测试 target 因 `MockLLMClientTests.swift:150/171` `for await` 编译失败；`f161152` 第二次构建：编译通过、测试运行、2 个失败为 M3 多事件 SSE 空行与 Mock 关键词误判，均已修复；本次默认模型改动无失败；等待第三次构建日志）
+    - 6.3: 获取用户提供的 Codemagic 新构建日志，确认构建通过、全部测试通过并出现 `TEST SUCCEEDED` 与 `Executed` 计数，把实际结果写入 README/summary；若日志暴露失败则修复后重跑静态校验并再推送一次（`b3681d8` 首次构建：测试 target 因 `MockLLMClientTests.swift:150/171` `for await` 编译失败；`f161152` 第二次构建：编译通过、测试运行、2 个失败为 M3 多事件 SSE 空行与 Mock 关键词误判，均已修复；`9fac131` 第三次构建日志 `** TEST SUCCEEDED **`（2026-12-28 01:12:59，`Testing started completed` 55.008 秒；粘贴片段未含 `Executed` 计数行，静态发现 325 个测试方法），已写入 README 与本 summary）

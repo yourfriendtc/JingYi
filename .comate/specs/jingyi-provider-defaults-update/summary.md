@@ -46,14 +46,14 @@
 - **`b3681d8` 首次 Codemagic 构建实际结果（用户提供日志，2026-12-27 16:18 UTC）**：App target 编译通过（包含本次 `deepseek-flash` 常量改动）；`JingYiTests` 仅 `MockLLMClientTests.swift:150/171` 因 `for await` 遍历 `AsyncThrowingStream` 未写 `try await`、测试函数未标 `throws` 编译失败（`TEST FAILED`，测试未运行）；本次服务商配置改动本身无编译错误。
 - **修复**：`testMockOutputFlowsThroughAnswerTagParser` 改为 `async throws` + 两处 `for try await`（commit `f161152`），M3 静态校验增加防回归断言（M3 33 项），6 个脚本全部通过。
 - **`f161152` 第二次 Codemagic 构建实际结果（用户提供日志，2026-12-27 16:27 UTC）**：构建通过、测试实际运行；325 个测试中 2 个失败（`LLMClientTests.testStreamingSSEWithStubProtocol` 多事件 SSE 空行丢失；`MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral` 候选资料关键词误判），均为 M3 新代码/测试问题，**本次服务商默认配置改动（`deepseek-flash`、V2.0 备注）无失败**。两处失败已修复（逐字节切行保留空行；Mock 关键词只匹配目标英文），M3 静态校验 33 项通过。
-- **第三次 Codemagic 新构建实际结果：待验证**（尚未获得日志，不声称 `TEST SUCCEEDED`）。
+- **`9fac131` 第三次 Codemagic 构建实际结果（用户提供日志片段，2026-12-28 01:12:59）**：构建与测试运行完成，日志 `Testing started completed`（55.008 秒）与 **`** TEST SUCCEEDED **`**；粘贴片段未含 `Executed … tests` 计数行（静态发现 325 个测试方法）。含本次 `deepseek-flash` 默认模型与讯飞 V2.0 注释改动，已完成真实编译与全量单测。
 
 ## 5. 未验证项
 
 | 项目 | 状态 |
 |---|---|
-| Codemagic 新构建（修复多事件 SSE 空行与 Mock 关键词误判后，含 M3 与本次默认模型改动，预期 325 测试） | **待验证**（`f161152` 构建编译通过、测试运行、2 个失败已修复；等待第三次构建实际日志与 `Executed` 计数） |
-| Xcode 16.4 编译本次改动（常量/注释/测试字符串） | **已在 `b3681d8`/`f161152` 构建中编译通过**（App target 与测试 target 均通过编译） |
+| Codemagic 新构建（`9fac131`，含 M3 与本次默认模型改动） | **已确认 `** TEST SUCCEEDED **`**（2026-12-28 01:12:59 用户提供日志片段；粘贴片段未含 `Executed … tests` 计数行，静态发现 325 个测试方法） |
+| Xcode 16.4 编译本次改动（常量/注释/测试字符串） | **已通过**（`b3681d8`/`f161152` 编译通过；`9fac131` 构建与测试 `TEST SUCCEEDED`） |
 | 真实 DeepSeek（`deepseek-flash` / `deepseek-v4-pro`）流式接口与测试连接 | **待验证**（无真实 Key；官方模型名以用户提供文档为准，实际可用性待真实请求确认） |
 | 真实讯飞同声传译 V2.0（endpoint/鉴权/serviceId/参数/响应字段/`sentenceKey` 映射） | **待验证**（真实 adapter 未实现；必须先依据控制台 V2.0 文档，禁止照抄 V1 占位） |
 | 真机音频采集、双栏舞台/回答列/设置页人工视觉验收 | **待验证**（保持） |

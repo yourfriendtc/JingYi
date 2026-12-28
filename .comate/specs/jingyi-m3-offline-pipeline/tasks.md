@@ -53,6 +53,6 @@
     - 9.1: 更新 `README.md`：M3 离线状态、功能与文件树、Mac 验证步骤（Mock 演示链）、测试总数、静态校验项数、验证矩阵、待验证清单（真实 DeepSeek 测试连接/真实讯飞/真机音频/人工视觉验收/M4–M6 保持待验证）
     - 9.2: 编写 `.comate/specs/jingyi-m3-offline-pipeline/summary.md`，如实记录修改文件、静态校验结果、未验证项与 Codemagic 状态
 
-- [ ] Task 10: 提交推送并等待 Codemagic 新构建结果
+- [✓] Task 10: 提交推送并等待 Codemagic 新构建结果
     - 10.1: 提交 M3 离线改动并推送一次到 `main`；不修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，不轮询
-    - 10.2: 获取用户提供的 Codemagic 新构建日志，确认构建通过、全部测试通过（含新增测试）并出现 `TEST SUCCEEDED`，把实际结果与日志计数写入 README/summary；未获得前标注「Codemagic 新构建结果待验证」，若日志暴露失败则修复后重跑静态校验并再推送一次（`b3681d8` 首次构建：测试 target 因 `MockLLMClientTests.swift:150/171` `for await` 未写 `try await` 编译失败，已修复；`f161152` 第二次构建：编译通过、测试运行、2 个失败——`LLMClientTests.testStreamingSSEWithStubProtocol` 多事件 SSE 空行丢失、`MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral` 候选关键词误判——均已修复并加静态断言；等待第三次构建日志）
+    - 10.2: 获取用户提供的 Codemagic 新构建日志，确认构建通过、全部测试通过（含新增测试）并出现 `TEST SUCCEEDED`，把实际结果与日志计数写入 README/summary；若日志暴露失败则修复后重跑静态校验并再推送一次（`b3681d8` 首次构建：测试 target 因 `MockLLMClientTests.swift:150/171` `for await` 未写 `try await` 编译失败，已修复；`f161152` 第二次构建：编译通过、测试运行、2 个失败——`LLMClientTests.testStreamingSSEWithStubProtocol` 多事件 SSE 空行丢失、`MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral` 候选关键词误判——均已修复并加静态断言；`9fac131` 第三次构建日志 `** TEST SUCCEEDED **`（2026-12-28 01:12:59，`Testing started completed` 55.008 秒；粘贴片段未含 `Executed` 计数行，静态发现 325 个测试方法），已写入 README 与本 summary）

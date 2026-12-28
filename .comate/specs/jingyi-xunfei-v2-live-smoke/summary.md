@@ -80,3 +80,9 @@
   - `XunfeiV2LiveSmokeTests` 导入 Apple `Network` 框架，在模拟器内用原始 TLS `NWConnection` 发送同 host/path、同参数签名的 WebSocket Upgrade 请求，只解析并输出首行状态码与本地映射标签：`rawUpgrade=status=<code> label=<label>`（覆盖 101/350xx/37000/100002 等），绝不打印 URL/query/header 原文/密钥；
   - 9 个静态脚本的 import 白名单加入 `Network`；V2 脚本增加 rawUpgrade 静态断言；测试方法仍为 467 个，9 个脚本全部通过。
 - 待用户运行新构建并回传 `rawUpgrade=` 行；若返回 35001/100002/35020/35032/35002 等，按对应错误处理，不切换方案。
+
+## 第六次 live smoke：定位到 35010 accessKeyIdNotFound（2026-12-28）
+
+- 原始 TLS Upgrade 探测成功拿到服务端真实状态：`rawUpgrade=status=35010 label=accessKeyIdNotFound`；同时 `preflight=ok httpStatus=0`、`socket=open=false,httpStatus=nil,closeCode=nil,complete=true,URLError(-1001)`、`handshakeMessages=0`。
+- 结论：网络与模拟器均可达；卡在讯飞鉴权阶段，服务端判定请求中的 `accessKeyId`（来自 `XUNFEI_V2_API_KEY`）不存在。凭证长度 `appId=8 / apiKey=32 / apiSecret=32` 与常见格式一致，trim 后长度未变，因此不是空白字符导致，而是 Codemagic `xunfei_live` 中的 APIKey 值与讯飞控制台不匹配（常见为 APIKey 与 APISecret 填反、使用旧/已重置/其他应用的 key 或变量值有误）。
+- 代码侧无需改动；需用户在不发送密钥到聊天/仓库的前提下，在 Codemagic 的 `xunfei_live` 变量组中核对并重填 `XUNFEI_V2_APP_ID` / `XUNFEI_V2_API_KEY`（APIKey，对应 accessKeyId）/ `XUNFEI_V2_API_SECRET`（APISecret），确认三者属于同一应用且已开通同声传译 V2.0 免费包，然后重新触发 `Xunfei V2 Live Smoke`；若 rawUpgrade=101 则握手协议可继续验证，若出现 35032/35002/35020 等则按对应错误处理，不切换方案。

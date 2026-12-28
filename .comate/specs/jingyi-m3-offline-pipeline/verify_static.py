@@ -224,10 +224,12 @@ found_audio = [symbol for symbol in forbidden_audio if re.search(rf"\b{re.escape
 check("silent audit: no playback/TTS/output/recorder symbols in app sources", not found_audio, repr(found_audio))
 
 network_files = [p.relative_to(ROOT).as_posix() for p in app_files if "URLSession" in read(p)]
+websocket_files = [p.relative_to(ROOT).as_posix() for p in app_files if "URLSessionWebSocketTask" in read(p)]
 check(
-    "no Speech / WebSocket / real Xunfei engine; URLSession only in LLMClient.swift",
-    all(token not in app_text for token in ("import Speech", "URLSessionWebSocketTask", "XunfeiTranslationEngine"))
-    and set(network_files) <= {"JingYi/AI/LLMClient.swift"},
+    "no Speech / old V1 engine; URLSession only in LLMClient.swift and XunfeiV2TranslationEngine.swift; WebSocket only in V2 engine",
+    all(token not in app_text for token in ("import Speech", "XunfeiTranslationEngine"))
+    and set(network_files) <= {"JingYi/AI/LLMClient.swift", "JingYi/Engines/XunfeiV2/XunfeiV2TranslationEngine.swift"}
+    and set(websocket_files) <= {"JingYi/Engines/XunfeiV2/XunfeiV2TranslationEngine.swift"},
     repr(network_files),
 )
 

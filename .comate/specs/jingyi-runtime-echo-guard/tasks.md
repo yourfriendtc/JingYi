@@ -44,7 +44,7 @@
     - 7.3: 更新 README 记录运行态回声/重复问题抑制规则与测试数量
     - 7.4: 确认无新增输出路径/联网服务/声纹模型，既有字号 30/28、25/23、45/55、退出重建、退出程序保持不变
 
-- [ ] Task 8: 提交并推送供 Codemagic 验证
+- [x] Task 8: 提交并推送供 Codemagic 验证
     - 8.1: 检查 `git diff` 与密钥/日志脱敏
     - 8.2: 提交并推送 `main`
     - 8.3: 告知用户运行 `iOS Simulator Build and Test` 与 `iOS Unsigned IPA` 并等待日志

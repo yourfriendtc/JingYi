@@ -314,8 +314,16 @@ caption_file = read(ROOT / "JingYi/UI/Runtime/LiveCaptionColumn.swift")
 answer_file = read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift")
 display_style_file = read(ROOT / "JingYi/UI/Display/DisplayStyle.swift")
 forbidden_ui = ["Button", "TextField", "SecureField", "NavigationStack", "TabView", "Slider(", "Stepper(", "Toggle(", "Link(", "Menu", "toolbar"]
-found_ui = [token for token in forbidden_ui if any(token in text for text in (view_file, caption_file, answer_file))]
-check("runtime stage has no interactive controls", not found_ui, repr(found_ui))
+column_text = caption_file + "\n" + answer_file
+found_ui = [token for token in forbidden_ui if token in column_text]
+check("runtime columns have no interactive controls", not found_ui, repr(found_ui))
+stage_forbidden_ui = [token for token in forbidden_ui if token != "Button"]
+found_stage_ui = [token for token in stage_forbidden_ui if token in view_file]
+check(
+    "runtime stage only exposes visible exit subtitle button",
+    not found_stage_ui and 'Button("退出字幕")' in view_file,
+    repr(found_stage_ui),
+)
 check(
     "runtime stage uses shared DisplayStyle + demo label + hidden system UI",
     all(token in view_file for token in (

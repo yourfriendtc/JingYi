@@ -1,6 +1,6 @@
 # 静译 iPad · 全自动双语字幕
 
-一个只在 iPad 上运行的原生 SwiftUI App（iPadOS 17+，`TARGETED_DEVICE_FAMILY = 2`）：英文声音来自另一台设备，iPad 只通过麦克风收音；讯飞同声传译流式输出英文原文 + 中文翻译；DeepSeek（OpenAI 兼容）结合本地备课知识库自动给出中文 / English 回答。**全程不出声、运行态零控件。**
+一个只在 iPad 上运行的原生 SwiftUI App（iPadOS 17+，`TARGETED_DEVICE_FAMILY = 2`）：英文声音来自另一台设备，iPad 只通过麦克风收音；讯飞同声传译流式输出英文原文 + 中文翻译；DeepSeek（OpenAI 兼容）结合本地备课知识库自动给出中文 / English 回答。**全程不出声；运行态自动流程进入后零操作，仅右上角保留低对比度「退出字幕」确认入口（四指长按全屏为备用入口）。**
 
 完整产品/架构/接入/知识库/提示词/验收规格位于 [`JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/`](JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/README.md)（v1.2 为当前唯一有效版本；v1.1 已废弃，不再采用）。
 
@@ -35,7 +35,7 @@
   - `LLMClient`（OpenAI 兼容真实 SSE）：`LLMConfiguration`（默认 `https://api.deepseek.com` / `deepseek-flash`（可选 `deepseek-v4-pro`，按 DeepSeek 2026-12-27 官方文档）/ temperature 0.2 / max_tokens 800 / 仅 https，`redactedDescription` 不含 apiKey）、`LLMRequestBuilder`（POST `/chat/completions`、Bearer/Content-Type/Accept、请求超时 60s、资源超时 600s；**M3 修正：仅 `deepseek-flash` / `deepseek-v4-pro` 请求体顶层发送 `"thinking": {"type":"disabled"}`，其他 OpenAI 兼容模型不发送该字段**）、`OpenAICompatibleLLMClient`（`URLSession.bytes(for:)` 逐字节按 CR/LF/CRLF 切行并**保留空行**喂 `SSEDecoder`（不依赖会吞空行的 `AsyncLineSequence`）；`[DONE]`/无 `[DONE]` EOF/非流式 JSON 回退/SSE 错误帧；非 2xx 读取 ≤64KB 错误体后只映射简短中文提示，不暴露服务端原文/密钥）；
   - `MockLLMClient`（整文件 `#if DEBUG`）：按 prompt TASK + 目标英文（`targetEnglish(in:)`，只看 `ENGLISH TRANSCRIPT:` 下一行，避免候选资料关键词误触发）+ 候选回放 prepared / mixed / general 三种标签输出，分块（默认 5 字符）流式，记录请求供测试断言；
   - `AutoSessionCoordinator`（`@MainActor @Observable`，取代 `SubtitleStageModel`）：接入 `ParagraphAggregator`（问句立即、陈述 2.2s 聚合、25s/900 字符强制成段）；字幕事件处理（upsert、final 不可变、`ingest`、`onProposal` → `pipeline.enqueue`）全部同步、不 `await` AI；`suspendForBackground()`（聚合器 `suspend` + pipeline 取消 + `engine.finish()`）与 `resumeIfNeeded()`（自动重连、不重放）；
-  - UI：`LiveCaptionColumn`（最近 3 条字幕、英文在上中文在下、旧句 0.6 透明度、自动换行不截断、自动滚底）；`AIAnswerColumn`（最近 3 条可见回答、来源标签 `备课资料` / `备课资料 + AI 补充` / `AI 综合回答`、prepared/mixed 可附 ` · 标题`、`（已暂停）`、失败错误行、无协议标签、`DisplayStyle` × `fontScale` 的 26/25/15pt 字号、自动换行/滚底）；`SubtitleStageView` 改为横屏左右 60/40、竖屏上下 55/45 双栏，仍无任何按钮/输入/导航/状态栏/工具栏；`RootView` DEBUG 演示改为 `AutoSessionCoordinator(engine: MockTranslationEngine, llmClient: MockLLMClient, isDemo: true)`，保留 `-showDisplaySettings` 与 Release 占位；
+  - UI：`LiveCaptionColumn`（最近 3 条字幕、英文在上中文在下、旧句 0.6 透明度、自动换行不截断、自动滚底）；`AIAnswerColumn`（最近 3 条可见回答、来源标签 `备课资料` / `备课资料 + AI 补充` / `AI 综合回答`、prepared/mixed 可附 ` · 标题`、`（已暂停）`、失败错误行、无协议标签、`DisplayStyle` × `fontScale` 的 26/25/15pt 字号、自动换行/滚底）；`SubtitleStageView` 改为横屏左右 60/40、竖屏上下 55/45 双栏，无输入/导航/状态栏/工具栏（2026-12-28 用户确认后右上角增加低对比度「退出字幕」确认入口；四指长按全屏为备用入口）；`RootView` DEBUG 演示改为 `AutoSessionCoordinator(engine: MockTranslationEngine, llmClient: MockLLMClient, isDemo: true)`，保留 `-showDisplaySettings` 与 Release 占位；
   - 测试：新增 64 个测试（`AnswerJobQueue` 7、`LLMClient` 15、`AnswerPipeline` 15、`MockLLMClient` 5、`AnswerPresentation` 6、`AutoSessionCoordinator` 16，其中 7 个为原 `SubtitleStageModelTests` 同名移植并删除旧文件）；全仓 **325** 个测试方法（M4 后全仓 383）；静态校验脚本全部通过（M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。
   - 首次 Codemagic 构建（`b3681d8`，含 M3 `78b27e6`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）实际日志：App target 编译通过；`JingYiTests` 仅 `MockLLMClientTests.swift:150/171` 报 `error: call can throw, but the error is not handled`（`for await` 遍历 `AsyncThrowingStream` 未写 `try await`，测试函数未标 `throws`），测试未运行（`TEST FAILED`，`Run unit tests` 退出码 65）。已改为 `async throws` + `for try await`（commit `f161152`），并在 M3 静态校验增加 1 项防回归断言（M3 33 项）。
   - 第二次 Codemagic 构建（`f161152`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）实际日志：**构建通过、测试实际运行**，325 个测试中 2 个失败（`** TEST FAILED **`，退出码 65）：① `LLMClientTests.testStreamingSSEWithStubProtocol`——`AsyncLineSequence` 未保留 SSE 事件间的空行，多事件 SSE 被合并为一段导致 `[DONE]` 前无 delta；② `MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral`——`scriptedAnswer` 在整段 user prompt 里找关键词，候选资料中的 mitosis 使 ATP 问句被误判为 prepared。已修复：`OpenAICompatibleLLMClient` 改为逐字节按 CR/LF/CRLF 切行并保留空行喂 `SSEDecoder`（不再使用 `AsyncLineSequence`）；`MockLLMClient` 关键词只匹配目标英文（`targetEnglish(in:)`）；EOF 测试改为两事件 SSE 固件；M3 静态校验同步断言（M3 33 项）。
@@ -61,7 +61,7 @@
   - `AppConfigStore`（`Application Support/JingYi/config.json`，`.atomic`）：`schemaVersion`/`setupCompleted`/`xunfeiEndpoint`/`llmBaseURL`/`llmModel`/`policy`/`autoAnswer`；缺字段默认、损坏回退默认、policy clamp（2.2/25/900 等）、写盘成功后才替换内存；无密钥字段；显示字号继续由 `DisplaySettingsStore`（UserDefaults `display.fontScale`）负责；
   - 测试连接：`LLMConnectionTester` 复用 `LLMClient` 发最小流式请求（system `Reply with OK.`、user `ping`、`max_tokens: 8`，非空文本即成功，不经过备课检索）；`XunfeiConnectionTester` 用真实 V2 引擎握手 + 约 2 秒麦克风/注入音频 + 等待同时含非空英文与中文的 `.caption`（超时/失败中文提示，不切换方案）；单测全部注入假引擎/假音频/假客户端，**本轮未执行真实网络请求**；
   - `AppModel`（`@MainActor @Observable`）：`.loading`/`.setup(SetupStep)`/`.runtime`/`.settings`；`bootstrap()` 检查 `setupCompleted`、Keychain 三要素/LLM Key、LLM URL 与麦克风权限；首次向导 6 步 + R8 残留凭证显式选择（「发现本机钥匙串里有之前保存的凭证」+「使用这些凭证继续」/「清除旧凭证并重新填写」）；讯飞/LLM 测试通过才可推进且字段修改自动失效；`setupCompleted = true` 后自动进入运行态；Keychain/配置写失败不静默吞掉；
-  - 全屏运行与生命周期：`RootView` 由 AppModel 驱动 setup/runtime/settings 三态；运行态 `SubtitleStageView` 仍无控件/状态栏/系统覆盖层，`AppModel` 在 runtime 设置 `isIdleTimerDisabled = true`、离开恢复 false；`scenePhase` 切后台暂停采集/协调器（R5 取消并保留正文、不重放），回前台恢复；音频中断/路由变化/媒体服务重置自动恢复并重连引擎；四指长按左上角 64×64 2.5 秒隐藏入口显示极简确认遮罩（「进入设置」/「继续字幕」），确认后暂停并进入设置；
+  - 全屏运行与生命周期：`RootView` 由 AppModel 驱动 setup/runtime/settings 三态；运行态 `SubtitleStageView` 右上角始终显示低对比度「退出字幕」按钮（触控区至少 44×44pt，兼容横竖屏与 1.6 倍字号），点击弹出确认遮罩「暂停字幕并进入设置？」（「继续字幕」/「退出并进入设置」），确认后暂停麦克风、断开讯飞并进入设置；系统状态栏/覆盖层隐藏，`AppModel` 在 runtime 设置 `isIdleTimerDisabled = true`、离开恢复 false；`scenePhase` 切后台暂停采集/协调器（R5 取消并保留正文、不重放），回前台恢复；音频中断/路由变化/媒体服务重置自动恢复并重连引擎；四指长按全屏区域 2.5 秒作为备用入口显示同一确认遮罩；
   - 设置页：`SettingsHomeView` 状态摘要/「开始全自动字幕」/讯飞同传设置/AI 回答设置/备课知识库/自动回答规则/显示设置/隐私与数据/使用说明；设置页始终可「清除全部密钥」（二次确认，删除四项并回向导）；`KnowledgeBaseView`/`DisplaySettingsView` 增加 `embedded` 参数供设置页/向导嵌入（默认仍保留 `NavigationStack`）；向导第 6 步含专注模式/引导式访问说明与全屏字幕预览；
   - DEBUG：`-showDemoStage`（Mock 翻译 + Mock LLM，`演示模式`）与 `-showKnowledgeBase`/`-showDisplaySettings` 直达参数仅存在于 `#if DEBUG`；Release 无 Mock/调试入口；正式流程不进入 Mock；
   - 测试：新增 `KeychainStoreTests`（8）、`AppConfigStoreTests`（7）、`ConnectionTestingTests`（12）、`AppModelTests`（20）、`AutoSessionCoordinatorTests` +2，共 49 个测试方法；全仓 **461** 个测试方法、108 个 Swift 文件；9 个静态校验脚本全部通过（M5 40 / V2 23 / M4 33 / M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。**真实 Keychain 后端、真实麦克风测试连接、真实 V2/DeepSeek 测试连接、模拟器/真机人工视觉验收与 Codemagic 新构建均待验证**。
@@ -179,8 +179,8 @@
 │  │  └─ Runtime/
 │  │     ├─ LiveCaptionColumn.swift           # 字幕列（最近 3 条、共享 scale、自动换行/滚底、无控件）
 │  │     ├─ AIAnswerColumn.swift              # 回答列（来源标签/`（已暂停）`/错误行、共享 scale、自动换行/滚底）
-│  │     ├─ RuntimeExitGestureView.swift      # 左上角 64×64 四指长按 2.5s 隐藏入口 + 确认遮罩
-│  │     └─ SubtitleStageView.swift           # 双栏舞台（横屏 60/40、竖屏 55/45、演示模式、隐藏系统 UI、隐藏手势）
+│  │  ├─ RuntimeExitGestureView.swift      # 全屏四指长按 2.5s 备用入口 + 退出确认遮罩（暂停字幕并进入设置？）
+│  │  └─ SubtitleStageView.swift           # 双栏舞台（横屏 60/40、竖屏 55/45、演示模式、隐藏系统 UI、右上角退出字幕按钮）
 │  └─ Resources/                              # Assets.xcassets、PrivacyInfo.xcprivacy
 ├─ JingYiTests/
 │  ├─ JingYiSkeletonTests.swift               # 3 条 M0 冒烟测试
@@ -371,7 +371,7 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 - 字幕管线永不等待 LLM；问句立即高优先级、陈述 2.2s 停顿聚合（最长 25s / 900 字符强制成段）、单 worker、不抢占当前回答；
 - 混合检索（BM25 + `NLEmbedding` 英文句向量 + RRF）→ 大模型判断来源 → 客户端来源校验/降级；
 - 输出标签 `<use>…</use><sources>…</sources><zh>…</zh><en>…</en>` 与逐字符解析器；
-- 运行态无控件、无声音、无聊天输入；App 不播放 TTS、提示音或任何音频；
+- 运行态自动流程进入后零操作、除右上角低对比度「退出字幕」确认入口外无其他控件、无声音、无聊天输入；App 不播放 TTS、提示音或任何音频；
 - Mock 仅在 DEBUG / 单元测试使用，且演示模式须有明显「演示模式」标识。
 
 ## 待验证 / 待确认清单

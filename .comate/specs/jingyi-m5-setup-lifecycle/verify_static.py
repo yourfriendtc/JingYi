@@ -709,6 +709,8 @@ check(
         "top 8",
     ))
     and all(token in usage_view for token in (
+        "退出字幕与进入设置",
+        "四指长按屏幕任意位置约 2.5 秒",
         "引导式访问与专注模式",
         "建议打开「专注模式」并开启「引导式访问」锁定静译",
         "已知限制",
@@ -736,16 +738,32 @@ runtime_files = [
     read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift"),
 ]
 forbidden_runtime_ui = ["Button", "TextField", "SecureField", "NavigationStack", "TabView", "Slider(", "Stepper(", "Toggle(", "Link(", "Menu", "toolbar"]
-found_runtime_ui = [token for token in forbidden_runtime_ui if any(token in text for text in runtime_files)]
-check("runtime stage/columns still have no interactive controls", not found_runtime_ui, repr(found_runtime_ui))
 stage_file = runtime_files[0]
+column_text = runtime_files[1] + "\n" + runtime_files[2]
+found_runtime_ui = [token for token in forbidden_runtime_ui if token in column_text]
+check("runtime columns still have no interactive controls", not found_runtime_ui, repr(found_runtime_ui))
+stage_forbidden_ui = [token for token in forbidden_runtime_ui if token != "Button"]
+found_stage_ui = [token for token in stage_forbidden_ui if token in stage_file]
 check(
-    "SubtitleStageView: onExitRequested + RuntimeExitGestureView + hidden system UI + coordinator.start()",
+    "runtime stage only exposes visible exit subtitle button",
+    not found_stage_ui and stage_file.count('Button("退出字幕")') == 1,
+    repr(found_stage_ui),
+)
+check(
+    "SubtitleStageView: visible 44pt exit button + confirmation + full-screen backup gesture + hidden system UI + coordinator.start()",
     all(token in stage_file for token in (
         "let coordinator: AutoSessionCoordinator",
         "let displaySettings: DisplaySettingsStore",
         "var onExitRequested: () -> Void = {}",
-        "RuntimeExitGestureView(onExitRequested: onExitRequested)",
+        "@State private var showExitConfirmation = false",
+        'Button("退出字幕")',
+        "frame(minWidth: 44, minHeight: 44)",
+        "DisplayStyle.ink.opacity(0.5)",
+        "RuntimeExitGestureView",
+        "showExitConfirmation = true",
+        ".allowsHitTesting(!showExitConfirmation)",
+        "RuntimeExitConfirmationOverlay(",
+        "onExitRequested()",
         ".statusBarHidden(true)",
         ".persistentSystemOverlays(.hidden)",
         "await coordinator.start()",
@@ -755,21 +773,24 @@ check(
 )
 gesture_view = read(ROOT / "JingYi/UI/Runtime/RuntimeExitGestureView.swift")
 check(
-    "RuntimeExitGestureView: four-finger 2.5s top-left 64x64 + confirmation overlay (进入设置/继续字幕)",
+    "RuntimeExitGestureView: full-screen four-finger 2.5s backup + confirmation overlay (暂停字幕并进入设置？/继续字幕/退出并进入设置)",
     all(token in gesture_view for token in (
         "struct RuntimeExitGestureView: View",
         "FourFingerLongPressView",
         "UILongPressGestureRecognizer",
         "numberOfTouchesRequired = 4",
         "minimumPressDuration = 2.5",
-        "width: 64",
-        "height: 64",
-        "进入设置？",
+        "frame(maxWidth: .infinity, maxHeight: .infinity)",
+        "struct RuntimeExitConfirmationOverlay: View",
+        "暂停字幕并进入设置？",
         'Button("继续字幕")',
-        'Button("进入设置")',
-        "onExitRequested()",
-        "showConfirmation",
+        'Button("退出并进入设置")',
+        "onContinue()",
+        "onExit()",
+        "onTrigger()",
     ))
+    and "width: 64" not in gesture_view
+    and "height: 64" not in gesture_view
     and "URLSession" not in gesture_view,
 )
 root_file = read(ROOT / "JingYi/App/RootView.swift")

@@ -563,8 +563,16 @@ runtime_files = [
     read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift"),
 ]
 forbidden_runtime_ui = ["Button", "TextField", "SecureField", "NavigationStack", "TabView", "Slider(", "Stepper(", "Toggle(", "Link(", "Menu", "toolbar"]
-found_runtime_ui = [token for token in forbidden_runtime_ui if any(token in text for text in runtime_files)]
-check("runtime stage/columns still have no interactive controls", not found_runtime_ui, repr(found_runtime_ui))
+column_text = runtime_files[1] + "\n" + runtime_files[2]
+found_runtime_ui = [token for token in forbidden_runtime_ui if token in column_text]
+check("runtime columns still have no interactive controls", not found_runtime_ui, repr(found_runtime_ui))
+stage_forbidden_ui = [token for token in forbidden_runtime_ui if token != "Button"]
+found_stage_ui = [token for token in stage_forbidden_ui if token in runtime_files[0]]
+check(
+    "runtime stage only exposes visible exit subtitle button",
+    not found_stage_ui and 'Button("退出字幕")' in runtime_files[0],
+    repr(found_stage_ui),
+)
 
 root_file = read(ROOT / "JingYi/App/RootView.swift")
 check(

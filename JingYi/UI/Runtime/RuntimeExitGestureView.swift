@@ -1,53 +1,52 @@
 import SwiftUI
 import UIKit
 
-/// 运行态隐藏入口（docs/01 §2.3）：左上角 64×64pt 透明区域四指长按 2.5 秒，
-/// 触发后显示极简确认遮罩；确认后暂停会话并进入设置。平时不可见，不显示提示图标。
+/// 运行态备用退出入口：全屏透明区域四指长按 2.5 秒触发确认遮罩。
+/// 可见的「退出字幕」按钮位于 `SubtitleStageView` 右上角；两者共用本文件的确认遮罩。
 @MainActor
 struct RuntimeExitGestureView: View {
-    let onExitRequested: () -> Void
-    @State private var showConfirmation = false
+    let onTrigger: () -> Void
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            FourFingerLongPressView {
-                showConfirmation = true
-            }
-            .frame(width: 64, height: 64)
-
-            if showConfirmation {
-                confirmationOverlay
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        FourFingerLongPressView(onTrigger: onTrigger)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
     }
+}
 
-    private var confirmationOverlay: some View {
+/// 退出字幕确认遮罩：「暂停字幕并进入设置？」/「继续字幕」/「退出并进入设置」。
+@MainActor
+struct RuntimeExitConfirmationOverlay: View {
+    let onContinue: () -> Void
+    let onExit: () -> Void
+
+    var body: some View {
         ZStack {
             DisplayStyle.paper
                 .ignoresSafeArea()
             VStack(spacing: 24) {
-                Text("进入设置？")
+                Text("暂停字幕并进入设置？")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(DisplayStyle.ink)
-                Text("确认后会暂停字幕并进入设置；可随时点击「开始全自动字幕」返回。")
+                Text("确认后会暂停麦克风、断开讯飞并进入设置；可随时点击「开始全自动字幕」返回。")
                     .font(.body)
                     .foregroundStyle(DisplayStyle.ink.opacity(0.7))
                     .multilineTextAlignment(.center)
                 HStack(spacing: 20) {
                     Button("继续字幕") {
-                        showConfirmation = false
+                        onContinue()
                     }
                     .buttonStyle(.bordered)
-                    Button("进入设置") {
-                        showConfirmation = false
-                        onExitRequested()
+                    Button("退出并进入设置") {
+                        onExit()
                     }
                     .buttonStyle(.borderedProminent)
                 }
             }
             .padding(32)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
     }
 }
 

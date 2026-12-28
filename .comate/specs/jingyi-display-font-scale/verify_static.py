@@ -341,8 +341,16 @@ view_file = read(ROOT / "JingYi/UI/Runtime/SubtitleStageView.swift")
 caption_file = read(ROOT / "JingYi/UI/Runtime/LiveCaptionColumn.swift")
 answer_file = read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift")
 forbidden_ui = ["Button", "TextField", "SecureField", "NavigationStack", "TabView", "Slider(", "Stepper(", "Toggle(", "Link(", "Menu", "toolbar"]
-found_ui = [token for token in forbidden_ui if any(token in text for text in (view_file, caption_file, answer_file))]
-check("runtime stage/columns have no interactive / font-size controls", not found_ui, repr(found_ui))
+column_text = caption_file + "\n" + answer_file
+found_ui = [token for token in forbidden_ui if token in column_text]
+check("runtime columns have no interactive / font-size controls", not found_ui, repr(found_ui))
+stage_forbidden_ui = [token for token in forbidden_ui if token != "Button"]
+found_stage_ui = [token for token in stage_forbidden_ui if token in view_file]
+check(
+    "runtime stage only exposes visible exit subtitle button and no font-size controls",
+    not found_stage_ui and 'Button("退出字幕")' in view_file and "Slider(" not in view_file,
+    repr(found_stage_ui),
+)
 check(
     "runtime stage reads shared fontScale and passes it to caption/answer columns",
     "let coordinator: AutoSessionCoordinator" in view_file

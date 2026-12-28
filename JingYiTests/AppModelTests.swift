@@ -509,6 +509,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(h.model.mode, .settings)
         XCTAssertEqual(h.audio.suspendCount, 1)
         XCTAssertEqual(firstCoordinator?.isSuspended, true)
+        XCTAssertEqual(firstEngine.finishCount, 1)
         XCTAssertEqual(h.idleTimer.current, false)
 
         await h.model.enterRuntime()

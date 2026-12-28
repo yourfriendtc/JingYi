@@ -117,6 +117,95 @@ final class XunfeiV2TranslationEngineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(socket.cancelCount, 1)
     }
 
+    func testActionEndedDuringHandshakeFailsWithServerCode() async throws {
+        let socket = FakeXunfeiV2Socket()
+        socket.enqueueText(XunfeiV2SyntheticFixtures.actionEndedTransUnavailable)
+        let factory = FakeXunfeiV2SocketFactory([socket])
+        let pingSleeper = ManualXunfeiV2Sleeper()
+        let engine = makeEngine(factory: factory, pingSleeper: pingSleeper)
+        let (recorder, collector) = startCollector(engine)
+        defer {
+            collector.cancel()
+            pingSleeper.releaseAll()
+        }
+
+        do {
+            try await engine.connect()
+            XCTFail("异常首帧 action=end 应失败")
+        } catch let error as XunfeiV2EngineError {
+            XCTAssertEqual(error, .serverError(code: "35020"))
+            XCTAssertEqual(error.userMessage, "同声传译服务返回错误（code 35020）")
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+
+        await waitUntilCondition {
+            recorder.states.contains(.failed("同声传译服务返回错误（code 35020）"))
+        }
+        XCTAssertNil(engine.lastTransportDiagnostic)
+        XCTAssertEqual(factory.createdCount, 1)
+        XCTAssertTrue(socket.sentTexts.isEmpty)
+        XCTAssertTrue(socket.sentBinaries.isEmpty)
+        XCTAssertGreaterThanOrEqual(socket.cancelCount, 1)
+    }
+
+    func testActionEndedDuringListeningFailsWithServerCode() async throws {
+        let socket = FakeXunfeiV2Socket()
+        socket.enqueueText(XunfeiV2SyntheticFixtures.actionStartedOfficial)
+        socket.enqueueText(XunfeiV2SyntheticFixtures.actionEndedIdleTimeout)
+        let factory = FakeXunfeiV2SocketFactory([socket])
+        let pingSleeper = ManualXunfeiV2Sleeper()
+        let engine = makeEngine(factory: factory, pingSleeper: pingSleeper)
+        let (recorder, collector) = startCollector(engine)
+        defer {
+            collector.cancel()
+            pingSleeper.releaseAll()
+        }
+
+        try await engine.connect()
+        await waitUntilCondition {
+            recorder.states.contains(.failed("同声传译服务返回错误（code 37005）"))
+        }
+        XCTAssertEqual(factory.createdCount, 1, "服务端 action=end 不应触发重连或降级")
+        XCTAssertNil(engine.lastTransportDiagnostic)
+
+        await engine.disconnect()
+    }
+
+    func testOfficialHandshakeAndASRTransFramesEmitCaptions() async throws {
+        let socket = FakeXunfeiV2Socket()
+        socket.enqueueText(XunfeiV2SyntheticFixtures.actionStartedOfficial)
+        socket.enqueueText(XunfeiV2SyntheticFixtures.asrOfficialIntermediate)
+        socket.enqueueText(XunfeiV2SyntheticFixtures.transIntermediate)
+        socket.enqueueText(XunfeiV2SyntheticFixtures.asrOfficialFinal)
+        socket.enqueueText(XunfeiV2SyntheticFixtures.transOfficialFinal)
+        let factory = FakeXunfeiV2SocketFactory([socket])
+        let pingSleeper = ManualXunfeiV2Sleeper()
+        let engine = makeEngine(factory: factory, pingSleeper: pingSleeper)
+        let (recorder, collector) = startCollector(engine)
+        defer {
+            collector.cancel()
+            pingSleeper.releaseAll()
+        }
+
+        try await engine.connect()
+        await waitUntilCondition {
+            socket.receiveCallCount >= 5 && recorder.captions.contains(where: { $0.isFinal })
+        }
+        XCTAssertEqual(engine.receivedASRFrameCount, 2)
+        XCTAssertEqual(engine.receivedTransFrameCount, 2)
+
+        let captions = recorder.captions
+        let finals = captions.filter(\.isFinal)
+        XCTAssertEqual(finals.count, 1)
+        let final = try XCTUnwrap(finals.first)
+        XCTAssertEqual(final.english, "What is mitosis?")
+        XCTAssertEqual(final.chinese, "什么是有丝分裂？")
+        XCTAssertEqual(Set(captions.map(\.id)).count, 1)
+
+        await engine.disconnect()
+    }
+
     func testSendsBinaryPCMAt40msCadence() async throws {
         let socket = FakeXunfeiV2Socket()
         socket.enqueueText(XunfeiV2SyntheticFixtures.actionStarted)

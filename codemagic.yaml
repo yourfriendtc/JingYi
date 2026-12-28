@@ -87,6 +87,53 @@ workflows:
           PY
           rm -f live-fixture/sample.aiff live-fixture/sample.wav
           ls -l live-fixture/sample.pcm
+      - name: Probe Xunfei V2 endpoint reachability (redacted)
+        script: |
+          set -o pipefail
+          python3 - <<'PY' 2>&1 | tee ci-logs/xunfei-v2-live-smoke-endpoint-probe.log
+          import socket
+          import ssl
+          import time
+          host = 'office-api-ast-dx.iflyaisol.com'
+          try:
+              infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+              addresses = sorted({info[4][0] for info in infos})
+              print('DNS_OK', len(addresses), addresses[:4])
+          except Exception as exc:
+              print('DNS_FAIL', type(exc).__name__)
+              raise SystemExit(0)
+          connected = False
+          for info in infos[:4]:
+              family, socktype, proto, _, sockaddr = info
+              sock = socket.socket(family, socktype, proto)
+              sock.settimeout(10)
+              start = time.time()
+              try:
+                  sock.connect(sockaddr)
+                  print('TCP_OK', sockaddr[0], round(time.time() - start, 2))
+                  connected = True
+                  break
+              except Exception as exc:
+                  print('TCP_FAIL', sockaddr[0], type(exc).__name__)
+              finally:
+                  sock.close()
+          if not connected:
+              print('ENDPOINT_UNREACHABLE_TCP')
+              raise SystemExit(0)
+          try:
+              context = ssl.create_default_context()
+              with socket.create_connection((host, 443), timeout=10) as raw:
+                  with context.wrap_socket(raw, server_hostname=host) as tls:
+                      print('TLS_OK', tls.version())
+                      request = b'GET /ast/communicate/si HTTP/1.1\r\nHost: ' + host.encode() + b'\r\nConnection: close\r\n\r\n'
+                      tls.settimeout(10)
+                      tls.sendall(request)
+                      response = tls.recv(256)
+                      status = response.split(b'\r\n', 1)[0].decode('latin1', errors='replace')
+                      print('HTTP_STATUS', status)
+          except Exception as exc:
+              print('TLS_HTTP_FAIL', type(exc).__name__)
+          PY
       - name: Run Xunfei V2 live smoke test on iPad simulator
         script: |
           set -o pipefail
@@ -95,6 +142,8 @@ workflows:
             rm -rf live-fixture
           }
           trap cleanup_fixture EXIT
+          export OS_ACTIVITY_MODE=disable
+          export TEST_RUNNER_OS_ACTIVITY_MODE=disable
           UDID=$(xcrun simctl list devices available --json | jq -r '[.devices[][] | select(.isAvailable == true) | select(.name | test("^iPad"))][0].udid // empty')
           if [ -z "$UDID" ]; then
             echo "No available iPad simulator found"
@@ -103,6 +152,7 @@ workflows:
           echo "Using iPad simulator: $UDID"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b || exit 1
+          xcrun simctl spawn "$UDID" launchctl setenv OS_ACTIVITY_MODE disable || true
           export XUNFEI_V2_TEST_PCM_PATH="$PWD/live-fixture/sample.pcm"
           export TEST_RUNNER_XUNFEI_V2_APP_ID="$XUNFEI_V2_APP_ID"
           export TEST_RUNNER_XUNFEI_V2_API_KEY="$XUNFEI_V2_API_KEY"
@@ -151,6 +201,7 @@ workflows:
           fi
           exit $status
     artifacts:
+      - ci-logs/xunfei-v2-live-smoke-endpoint-probe.log
       - ci-logs/xunfei-v2-live-smoke.log
       - ci-logs/xunfei-v2-live-smoke-summary.log
       - ci-logs/xunfei-v2-live-smoke-diagnostics.log

@@ -37,3 +37,24 @@
   - `codemagic.yaml` 在测试后从 xcresult 提取仅含测试名/结果/脱敏 `failureText` 的摘要到 `ci-logs/xunfei-v2-live-smoke-summary.log`，并导出 XCTest 附件中的 `XUNFEI_V2_LIVE_SMOKE` 脱敏诊断到 `ci-logs/xunfei-v2-live-smoke-diagnostics.log`（均作为 artifact，不 dump 原始 xcresult/环境变量）；
   - `XunfeiV2LiveSmokeTests.logDiagnostic` 同时 `print` 并添加 `XCTAttachment`（`keepAlways`），确保成功/失败的握手状态与 ASR/trans 帧计数可从 xcresult 取得。
 - 待用户重新触发 Codemagic `Xunfei V2 Live Smoke` 并回传新日志；若出现 35020/35032/35002 或没有 trans 帧，停止并报告，不切换方案。
+
+## 第三次 Codemagic 构建与官方协议修正（2026-12-28，用户回传日志）
+
+- 第三次日志显示编译通过、live smoke 实际运行，但握手阶段失败：
+  - `XUNFEI_V2_LIVE_SMOKE handshake=connecting pcmBytes=169416`；
+  - OS 日志出现 `NSURLErrorDomain Code=-1001 "The request timed out."`（约 15 秒后）；
+  - `XUNFEI_V2_LIVE_SMOKE handshake=failure message=字幕连接中断 asrFrames=0 transFrames=0`，测试失败（16.669 秒）。
+- 对照讯飞官方 V2 文档发现此前解码路径错误：
+  - 首帧为 `{"msg_type":"action","data":{"action":"started",...,"extra_func":{"trans":{"code":0,"type":"stream"},"tts":{"code":0}}}}`，`action`/`extra_func` 位于 `data` 而非根级；异常首帧为 `{"msg_type":"action","data":{"action":"end","code":"37005",...}}`；
+  - ASR 文本位于 `data.cn.st.rt[].ws[].cw[].w`，句类型位于 `data.cn.st.type`（`"0"` 最终 / `"1"` 中间），结束标记为 `data.ls`；
+  - 翻译为 `res_type=trans`，`data.segId/type/end/src/dst`。
+  - 因此旧解码器忽略了服务端首帧，等待握手直至 URLSession 超时（-1001），并非服务端拒绝或网络不可达。
+- 修复：
+  - `XunfeiV2WireModels` 按官方协议解析 `data.action/started`、`data.extra_func.trans.code` 与嵌套 ASR；新增 `.actionEnded(code:)`；保留旧合成 fixture 的兼容回退；
+  - `XunfeiV2TranslationEngine` 对 `.actionEnded(code:)` 直接映射为 `.serverError(code:)`（握手和监听阶段均不重连、不降级）；
+  - 合成 fixtures 与单元测试新增官方握手/异常首帧/官方 ASR/trans 用例（465 个测试方法）。
+- 诊断与日志安全：
+  - 引擎新增 `lastTransportDiagnostic`，只输出 `URLError(<code>)`/`TransportError(<code>)`，不含 URL/query/密钥；live smoke 握手失败日志附带该诊断；
+  - `codemagic.yaml` 设置 `OS_ACTIVITY_MODE=disable` 与 `TEST_RUNNER_OS_ACTIVITY_MODE=disable`，并在模拟器内 `simctl spawn launchctl setenv OS_ACTIVITY_MODE disable`，抑制 URLSession OS 日志打印完整签名 URL（第三次日志中 `signature`/`uuid` 泄漏到 OS log）；
+  - 新增无凭证的 endpoint reachability probe（DNS/TCP/TLS/HTTP GET 状态）并作为 artifact `ci-logs/xunfei-v2-live-smoke-endpoint-probe.log`，用于区分 Codemagic 网络不可达与协议/鉴权错误。
+- 静态验证：9 个 `verify_static.py` 全部通过（V2 23 项），PyYAML 解析 `codemagic.yaml` 通过（两个 workflow、live smoke 4 个 scripts / 5 个 artifacts）；真实 live smoke 仍未执行，待用户重新触发 `Xunfei V2 Live Smoke` 并回传日志。若返回 `serverError code=35020` 等错误码，停止并报告，不切换方案。

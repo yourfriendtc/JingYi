@@ -324,6 +324,7 @@ check(
         'static let endMessage = "{\\"end\\":true}"',
         "enum XunfeiV2DecodedMessage: Equatable, Sendable",
         "case actionStarted(transCode: Int?)",
+        "case actionEnded(code: String?)",
         "case asr(XunfeiV2ASRFragment)",
         "case trans(XunfeiV2TransFragment)",
         "case ttsIgnored",
@@ -335,24 +336,34 @@ check(
     and "XunfeiResponsePayload" not in wire_file,
 )
 check(
-    "XunfeiV2WireModels: handshake action/started + extra_func.trans.code",
+    "XunfeiV2WireModels: official handshake data.action=started + data.extra_func.trans.code, abnormal data.action=end",
     all(token in wire_file for token in (
         'let msgType = stringValue(root["msg_type"])',
-        'let action = stringValue(root["action"])',
-        'if msgType == "action" && action == "started"',
+        'let dataObject = root["data"] as? [String: Any]',
+        'let action = stringValue(dataObject?["action"]) ?? stringValue(root["action"])',
+        'if action == "started"',
+        'let extra = dataObject?["extra_func"] ?? root["extra_func"]',
+        'transCode(from: extra)',
+        'if action == "end"',
+        'return .actionEnded(code: code)',
         'if msgType == "started"',
-        'transCode(from: root["extra_func"])',
         'extra["trans"] as? [String: Any]',
         'intValue(trans["code"])',
     )),
 )
 check(
-    "XunfeiV2WireModels: asr/trans decode, seg_id/segId -> seg-<id>, type 0 final / 1 intermediate, end+dst empty ignored, tts ignored before data without reading audio",
+    "XunfeiV2WireModels: official ASR cn.st.rt[].ws[].cw[].w + cn.st.type + ls; trans decode, seg_id/segId -> seg-<id>, type 0 final / 1 intermediate, end+dst empty ignored, tts ignored before data without reading audio",
     all(token in wire_file for token in (
         'if resType == "tts"',
         "return .ttsIgnored",
         'case "asr":',
         'dataObject["seg_id"]',
+        'let cn = dataObject["cn"] as? [String: Any]',
+        'let st = cn?["st"] as? [String: Any]',
+        'st?["type"] ?? dataObject["type"]',
+        'boolValue(dataObject["ls"]) ?? boolValue(dataObject["end"])',
+        'asrText(from: st?["rt"])',
+        'cwItem["w"]',
         'case "trans":',
         'dataObject["segId"]',
         'dataObject["type"]',
@@ -376,7 +387,7 @@ check(
     ))
     and '"audio"' not in wire_file
     and '["audio"]' not in wire_file
-    and wire_file.index('if resType == "tts"') < wire_file.index('guard let dataObject = root["data"]'),
+    and wire_file.index('if resType == "tts"') < wire_file.index('guard let dataObject = dataObject else'),
 )
 
 wire_tests = read(ROOT / "JingYiTests/XunfeiV2WireModelsTests.swift")
@@ -385,6 +396,7 @@ check(
     "XunfeiV2WireModels tests + SYNTHETIC fixtures cover handshake/seg/type/end/tts/invalid",
     all(token in wire_tests for token in (
         "testActionStartedWithTransCodeZero",
+        "testActionEndedCarriesServerCode",
         "testActionStartedNonZeroOrMissingTransCode",
         "testASRFinalAndIntermediateStringAndNumericTypes",
         "testTransFinalIntermediateAndSegIDMatchesASRKey",
@@ -399,11 +411,17 @@ check(
         "SYNTHETIC fixtures",
         "NOT real Xunfei responses",
         "actionStarted",
+        "actionStartedOfficial",
+        "actionEndedIdleTimeout",
+        "actionEndedTransUnavailable",
         "actionStartedTransError",
+        "asrOfficialIntermediate",
+        "asrOfficialFinal",
         "asrIntermediate",
         "asrFinalNumeric",
         "transIntermediate",
         "transFinal",
+        "transOfficialFinal",
         "transCompletionMarker",
         "ttsFrameWithInvalidAudio",
         "asrMissingSeg",
@@ -445,6 +463,8 @@ check(
         "receiveHandshake(socket:",
         "guard let code, code == 0 else {",
         "XunfeiV2EngineError.transNotAvailable(code: code)",
+        "case .actionEnded(let code):",
+        "throw XunfeiV2EngineError.serverError(code: code)",
         "try await socket.sendBinary(data)",
         "await audioSleep(configuration.audioInterval)",
         "maxQueuedAudioChunks",
@@ -498,6 +518,9 @@ check(
     all(token in engine_tests for token in (
         "testConnectHandshakeTransCodeZeroEmitsListening",
         "testConnectTransCodeNonZeroFailsWithoutFallback",
+        "testActionEndedDuringHandshakeFailsWithServerCode",
+        "testActionEndedDuringListeningFailsWithServerCode",
+        "testOfficialHandshakeAndASRTransFramesEmitCaptions",
         "testSendsBinaryPCMAt40msCadence",
         "testIdlePingEveryFiveSeconds",
         "testFinishSendsEndMessageAndCloses",

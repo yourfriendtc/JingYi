@@ -3,6 +3,17 @@ import Foundation
 /// SYNTHETIC fixtures for Xunfei V2 wire decoding tests.
 /// These are NOT real Xunfei responses and contain no real credentials, sid, or recordings.
 enum XunfeiV2SyntheticFixtures {
+    // 官方协议形态：action/extra_func 位于 data 内；ASR 文本位于 data.cn.st.rt[].ws[].cw[].w。
+    static let actionStartedOfficial = #"{"msg_type":"action","data":{"action":"started","sessionId":"synthetic-session-id","contextId":"synthetic-context-id","extra_func":{"trans":{"code":0,"type":"stream"},"tts":{"code":0}}}}"#
+    static let actionEndedIdleTimeout = #"{"msg_type":"action","data":{"action":"end","code":"37005","message":"Client idle timeout"}}"#
+    static let actionEndedTransUnavailable = #"{"msg_type":"action","data":{"action":"end","code":"35020","message":"synthetic unavailable"}}"#
+    static let asrOfficialIntermediate = #"{"msg_type":"result","res_type":"asr","data":{"seg_id":1,"cn":{"st":{"type":"1","rt":[{"ws":[{"cw":[{"w":"What "}]},{"cw":[{"w":"is"}]}]}]}},"ls":false}}"#
+    static let asrOfficialFinal = #"{"msg_type":"result","res_type":"asr","data":{"seg_id":1,"cn":{"st":{"type":"0","rt":[{"ws":[{"cw":[{"w":"What "}]},{"cw":[{"w":"is "}]},{"cw":[{"w":"mitosis?"}]}]}]}},"ls":true}}"#
+    static let transOfficialFinal = #"{"msg_type":"result","res_type":"trans","data":{"segId":1,"type":"0","end":false,"src":"What is mitosis?","dst":"什么是有丝分裂？"}}"#
+    static let transOfficialCompletionMarker = #"{"msg_type":"result","res_type":"trans","data":{"segId":1,"type":"0","end":true,"dst":""}}"#
+    static let ttsOfficialFrameWithInvalidAudio = #"{"msg_type":"result","res_type":"tts","data":{"audio":{"not":"base64"},"text":"should be ignored"}}"#
+
+    // 旧简化形态（保留兼容回归）。
     static let actionStarted = #"{"msg_type":"action","action":"started","extra_func":{"trans":{"code":0}}}"#
     static let actionStartedViaMsgType = #"{"msg_type":"started","extra_func":{"trans":{"code":0}}}"#
     static let actionStartedTransError = #"{"msg_type":"action","action":"started","extra_func":{"trans":{"code":10101}}}"#

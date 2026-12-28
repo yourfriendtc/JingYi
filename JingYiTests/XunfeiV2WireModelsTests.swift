@@ -5,6 +5,10 @@ final class XunfeiV2WireModelsTests: XCTestCase {
 
     func testActionStartedWithTransCodeZero() throws {
         XCTAssertEqual(
+            try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.actionStartedOfficial),
+            .actionStarted(transCode: 0)
+        )
+        XCTAssertEqual(
             try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.actionStarted),
             .actionStarted(transCode: 0)
         )
@@ -29,7 +33,38 @@ final class XunfeiV2WireModelsTests: XCTestCase {
         )
     }
 
+    func testActionEndedCarriesServerCode() throws {
+        XCTAssertEqual(
+            try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.actionEndedIdleTimeout),
+            .actionEnded(code: "37005")
+        )
+        XCTAssertEqual(
+            try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.actionEndedTransUnavailable),
+            .actionEnded(code: "35020")
+        )
+    }
+
     func testASRFinalAndIntermediateStringAndNumericTypes() throws {
+        let officialIntermediate = try XunfeiV2WireModels.decode(
+            text: XunfeiV2SyntheticFixtures.asrOfficialIntermediate
+        )
+        XCTAssertEqual(
+            officialIntermediate,
+            .asr(XunfeiV2ASRFragment(sentenceKey: "seg-1", text: "What is", isFinal: false, isEnd: false))
+        )
+        let officialFinal = try XunfeiV2WireModels.decode(
+            text: XunfeiV2SyntheticFixtures.asrOfficialFinal
+        )
+        XCTAssertEqual(
+            officialFinal,
+            .asr(XunfeiV2ASRFragment(
+                sentenceKey: "seg-1",
+                text: "What is mitosis?",
+                isFinal: true,
+                isEnd: true
+            ))
+        )
+
         let intermediate = try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.asrIntermediate)
         XCTAssertEqual(
             intermediate,
@@ -81,6 +116,15 @@ final class XunfeiV2WireModelsTests: XCTestCase {
             ))
         )
 
+        let officialFinal = try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.transOfficialFinal)
+        guard case .trans(let officialTransFragment) = officialFinal else {
+            return XCTFail("expected official trans fragment")
+        }
+        XCTAssertEqual(officialTransFragment.sentenceKey, "seg-1")
+        XCTAssertEqual(officialTransFragment.dst, "什么是有丝分裂？")
+        XCTAssertTrue(officialTransFragment.isFinal)
+        XCTAssertFalse(officialTransFragment.isEnd)
+
         let final = try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.transFinal)
         guard case .trans(let transFragment) = final else {
             return XCTFail("expected trans fragment")
@@ -104,6 +148,10 @@ final class XunfeiV2WireModelsTests: XCTestCase {
             .completionMarkerIgnored
         )
         XCTAssertEqual(
+            try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.transOfficialCompletionMarker),
+            .completionMarkerIgnored
+        )
+        XCTAssertEqual(
             try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.transEmptyDst),
             .ignored
         )
@@ -116,6 +164,10 @@ final class XunfeiV2WireModelsTests: XCTestCase {
         )
         let data = try XCTUnwrap(XunfeiV2SyntheticFixtures.ttsFrameWithInvalidAudio.data(using: .utf8))
         XCTAssertEqual(try XunfeiV2WireModels.decode(data: data), .ttsIgnored)
+        XCTAssertEqual(
+            try XunfeiV2WireModels.decode(text: XunfeiV2SyntheticFixtures.ttsOfficialFrameWithInvalidAudio),
+            .ttsIgnored
+        )
     }
 
     func testInvalidJSONAndMissingSegIDIgnoredOrThrow() throws {

@@ -110,6 +110,7 @@ struct XunfeiV2TransFragment: Equatable, Sendable {
 
 enum XunfeiV2DecodedMessage: Equatable, Sendable {
     case actionStarted(transCode: Int?)
+    case actionEnded(code: String?)
     case actionOther(msgType: String?, action: String?)
     case asr(XunfeiV2ASRFragment)
     case trans(XunfeiV2TransFragment)
@@ -120,10 +121,12 @@ enum XunfeiV2DecodedMessage: Equatable, Sendable {
 
 /// 讯飞同声传译 V2.0 响应模型（独立于 V1 响应模型与请求帧，不复用 V1 wire 字段）。
 ///
-/// - `msg_type=action` + `action=started`（或 `msg_type=started`）→ 握手；
+/// - 官方首帧 `msg_type=action` + `data.action=started` + `data.extra_func.trans.code`，异常首帧 `data.action=end` + `data.code`；
+/// - 兼容旧合成 fixture 的 `msg_type=started` 与根级字段；
 /// - `res_type=tts` 在读取 `data` 之前直接忽略，绝不读取音频字段；
-/// - `res_type=asr` 使用 `data.seg_id`，`res_type=trans` 使用 `data.segId`，归一化为同一 `seg-<id>`；
-/// - `type` `"0"`/0 = 最终，`"1"`/1 = 中间；`data.end==true` 且 `dst` 为空是仅完成标记，整帧忽略。
+/// - 官方 ASR：`data.seg_id`、`data.cn.st.type`（`"0"` 最终 / `"1"` 中间）、`data.cn.st.rt[].ws[].cw[].w`、`data.ls`；
+/// - 官方翻译：`data.segId`、`data.type`（0 最终 / 1 中间）、`data.end`，`end==true` 且 `dst` 为空是仅完成标记，整帧忽略；
+/// - ASR 仍兼容旧合成 fixture 的扁平 `data.type/text/end`。
 enum XunfeiV2WireModels {
     static func sentenceKey(segID: String) -> String {
         "seg-\(segID.trimmingCharacters(in: .whitespacesAndNewlines))"
@@ -143,15 +146,24 @@ enum XunfeiV2WireModels {
         }
 
         let msgType = stringValue(root["msg_type"])
-        let action = stringValue(root["action"])
-        if msgType == "action" && action == "started" {
-            return .actionStarted(transCode: transCode(from: root["extra_func"]))
+        let dataObject = root["data"] as? [String: Any]
+        if msgType == "action" {
+            // 官方首帧：{"msg_type":"action","data":{"action":"started","extra_func":{"trans":{"code":0}}}}
+            let action = stringValue(dataObject?["action"]) ?? stringValue(root["action"])
+            if action == "started" {
+                let extra = dataObject?["extra_func"] ?? root["extra_func"]
+                return .actionStarted(transCode: transCode(from: extra))
+            }
+            if action == "end" {
+                let code = stringValue(dataObject?["code"]) ?? stringValue(root["code"])
+                return .actionEnded(code: code)
+            }
+            return .actionOther(msgType: msgType, action: action)
         }
         if msgType == "started" {
-            return .actionStarted(transCode: transCode(from: root["extra_func"]))
-        }
-        if msgType == "action" || msgType == "started" {
-            return .actionOther(msgType: msgType, action: action)
+            // 兼容旧合成 fixture 的简化形态。
+            let extra = dataObject?["extra_func"] ?? root["extra_func"]
+            return .actionStarted(transCode: transCode(from: extra))
         }
 
         guard let resType = stringValue(root["res_type"])?.lowercased() else {
@@ -161,7 +173,7 @@ enum XunfeiV2WireModels {
             // 完全忽略 TTS：在解析 data 之前返回，不读取任何音频字段。
             return .ttsIgnored
         }
-        guard let dataObject = root["data"] as? [String: Any] else {
+        guard let dataObject = dataObject else {
             return .ignored
         }
 
@@ -170,11 +182,16 @@ enum XunfeiV2WireModels {
             guard let segID = normalizedSegID(dataObject["seg_id"]), !segID.isEmpty else {
                 return .ignored
             }
-            guard let isFinal = segmentFinalFlag(dataObject["type"]) else {
+            let cn = dataObject["cn"] as? [String: Any]
+            let st = cn?["st"] as? [String: Any]
+            let typeValue = st?["type"] ?? dataObject["type"]
+            guard let isFinal = segmentFinalFlag(typeValue) else {
                 return .ignored
             }
-            let isEnd = boolValue(dataObject["end"]) ?? false
-            let text = (stringValue(dataObject["text"]) ?? stringValue(dataObject["src"]) ?? "")
+            let isEnd = boolValue(dataObject["ls"]) ?? boolValue(dataObject["end"]) ?? false
+            let nestedText = asrText(from: st?["rt"])
+            let flatText = (stringValue(dataObject["text"]) ?? stringValue(dataObject["src"]) ?? "")
+            let text = (nestedText.isEmpty ? flatText : nestedText)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty && !isFinal {
                 return .ignored
@@ -217,6 +234,25 @@ enum XunfeiV2WireModels {
     }
 
     // MARK: - Flexible JSON helpers
+
+    private static func asrText(from value: Any?) -> String {
+        guard let rtList = value as? [Any] else { return "" }
+        var text = ""
+        for rtAny in rtList {
+            guard let rtItem = rtAny as? [String: Any],
+                  let wsList = rtItem["ws"] as? [Any] else { continue }
+            for wsAny in wsList {
+                guard let wsItem = wsAny as? [String: Any],
+                      let cwList = wsItem["cw"] as? [Any] else { continue }
+                for cwAny in cwList {
+                    guard let cwItem = cwAny as? [String: Any],
+                          let word = stringValue(cwItem["w"]) else { continue }
+                    text += word
+                }
+            }
+        }
+        return text
+    }
 
     private static func transCode(from value: Any?) -> Int? {
         guard let extra = value as? [String: Any],

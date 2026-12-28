@@ -174,6 +174,8 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
     private var reconnectAttempt = 0
     private var asrFrameCount = 0
     private var transFrameCount = 0
+    private var lastTransportErrorCode: Int?
+    private var lastTransportErrorIsURLError = false
 
     init(
         configuration: XunfeiV2EngineConfiguration,
@@ -225,6 +227,14 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
         lock.lock()
         defer { lock.unlock() }
         return transFrameCount
+    }
+
+    /// 脱敏传输诊断（仅错误码，不含 URL/query/密钥）；用于 live smoke 判断 -1001 等网络错误。
+    var lastTransportDiagnostic: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let code = lastTransportErrorCode else { return nil }
+        return lastTransportErrorIsURLError ? "URLError(\(code))" : "TransportError(\(code))"
     }
 
     // MARK: - SpeechTranslationEngine
@@ -551,6 +561,8 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
                 switch decoded {
                 case .actionStarted(let code):
                     return code
+                case .actionEnded(let code):
+                    throw XunfeiV2EngineError.serverError(code: code)
                 case .actionOther, .asr, .trans, .ttsIgnored, .completionMarkerIgnored, .ignored:
                     continue
                 }
@@ -575,6 +587,8 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
                 if let code, code != 0 {
                     throw XunfeiV2EngineError.transNotAvailable(code: code)
                 }
+            case .actionEnded(let code):
+                throw XunfeiV2EngineError.serverError(code: code)
             case .asr(let fragment):
                 lock.lock()
                 asrFrameCount += 1
@@ -723,6 +737,20 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
         }
         if let urlError = error as? URLError, urlError.code == .cancelled {
             return .cancelled
+        }
+        if let urlError = error as? URLError {
+            lock.lock()
+            lastTransportErrorCode = urlError.code.rawValue
+            lastTransportErrorIsURLError = true
+            lock.unlock()
+            return .transport
+        }
+        if let nsError = error as? NSError {
+            lock.lock()
+            lastTransportErrorCode = nsError.code
+            lastTransportErrorIsURLError = false
+            lock.unlock()
+            return .transport
         }
         if let authError = error as? XunfeiV2AuthError {
             return mapAuthError(authError)

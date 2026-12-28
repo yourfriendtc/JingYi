@@ -63,8 +63,9 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
             try await engine.connect()
         } catch let error as XunfeiV2EngineError {
             let summary = redactedErrorSummary(error)
-            logDiagnostic("handshake=failure \(summary) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")
-            XCTFail("真实握手失败：\(summary)。若英文→中文返回额外错误，停止并报告，不切换其他方案。")
+            let transport = engine.lastTransportDiagnostic.map { " transport=\($0)" } ?? ""
+            logDiagnostic("handshake=failure \(summary)\(transport) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")
+            XCTFail("真实握手失败：\(summary)\(transport)。若英文→中文返回额外错误，停止并报告，不切换其他方案。")
             return
         } catch {
             logDiagnostic("handshake=failure other(redacted) asrFrames=\(engine.receivedASRFrameCount) transFrames=\(engine.receivedTransFrameCount)")

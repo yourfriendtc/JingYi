@@ -9,3 +9,8 @@
 - [✓] Task 3: 验证与提交推送
     - 3.1: PyYAML 解析 `codemagic.yaml` 并确认两个 workflow 结构；运行 V2/M5/M0 等静态校验
     - 3.2: 更新 README 冒烟测试说明；提交并推送至 `main`；告知用户 Codemagic → Start new build → 选择 `Xunfei V2 Live Smoke`，真实结果待用户触发后回传
+
+- [✓] Task 4: 记录真实 live smoke 成功并新增 `ios-unsigned-ipa` workflow
+    - 4.1: 在 README/summary 记录 2026-12-28 10:58:27 UTC 真实成功：`rawUpgrade=status=101`、`handshake=success state=listening`、`asrFrames=12 transFrames=1`、`TEST SUCCEEDED`（1 test/0 failures）；注明目前 1 条短英文、1 条 trans，后续可保存脱敏 fixture
+    - 4.2: `codemagic.yaml` 新增独立 workflow `ios-unsigned-ipa`（`iOS Unsigned IPA`）：Xcode 16.4、Release、`sdk iphoneos`、`generic/platform=iOS`、`DerivedData-unsigned`、`CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""`、`Payload/JingYi.app` → `JingYi-unsigned.ipa`、artifact 与大小日志；无证书/TestFlight/App Store/新密钥
+    - 4.3: PyYAML 校验 `codemagic.yaml` 三个 workflow；提交并推送（含未推送的 `f05345a`）

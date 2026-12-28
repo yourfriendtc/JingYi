@@ -206,3 +206,50 @@ workflows:
       - ci-logs/xunfei-v2-live-smoke-summary.log
       - ci-logs/xunfei-v2-live-smoke-diagnostics.log
       - XunfeiV2LiveSmokeResults.xcresult
+
+  ios-unsigned-ipa:
+    name: iOS Unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: 16.4
+    scripts:
+      - name: Show Xcode version
+        script: |
+          xcodebuild -version
+      - name: Build unsigned Release app for iOS device
+        script: |
+          set -euo pipefail
+          mkdir -p ci-logs
+          rm -rf DerivedData-unsigned
+          xcodebuild \
+            -project JingYi.xcodeproj \
+            -scheme JingYi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedData-unsigned \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee ci-logs/ios-unsigned-ipa-build.log
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          APP_PATH="DerivedData-unsigned/Build/Products/Release-iphoneos/JingYi.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "App bundle not found: $APP_PATH"
+            exit 1
+          fi
+          rm -rf Payload JingYi-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/JingYi.app
+          zip -qry JingYi-unsigned.ipa Payload
+          IPA_PATH="$(pwd)/JingYi-unsigned.ipa"
+          echo "IPA_PATH=$IPA_PATH"
+          ls -lh "$IPA_PATH"
+          stat -f "IPA_SIZE_BYTES=%z" "$IPA_PATH" || stat -c "IPA_SIZE_BYTES=%s" "$IPA_PATH"
+          unzip -l JingYi-unsigned.ipa | head -20
+    artifacts:
+      - JingYi-unsigned.ipa
+      - ci-logs/ios-unsigned-ipa-build.log

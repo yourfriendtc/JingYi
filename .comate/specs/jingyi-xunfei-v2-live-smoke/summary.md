@@ -86,3 +86,22 @@
 - 原始 TLS Upgrade 探测成功拿到服务端真实状态：`rawUpgrade=status=35010 label=accessKeyIdNotFound`；同时 `preflight=ok httpStatus=0`、`socket=open=false,httpStatus=nil,closeCode=nil,complete=true,URLError(-1001)`、`handshakeMessages=0`。
 - 结论：网络与模拟器均可达；卡在讯飞鉴权阶段，服务端判定请求中的 `accessKeyId`（来自 `XUNFEI_V2_API_KEY`）不存在。凭证长度 `appId=8 / apiKey=32 / apiSecret=32` 与常见格式一致，trim 后长度未变，因此不是空白字符导致，而是 Codemagic `xunfei_live` 中的 APIKey 值与讯飞控制台不匹配（常见为 APIKey 与 APISecret 填反、使用旧/已重置/其他应用的 key 或变量值有误）。
 - 代码侧无需改动；需用户在不发送密钥到聊天/仓库的前提下，在 Codemagic 的 `xunfei_live` 变量组中核对并重填 `XUNFEI_V2_APP_ID` / `XUNFEI_V2_API_KEY`（APIKey，对应 accessKeyId）/ `XUNFEI_V2_API_SECRET`（APISecret），确认三者属于同一应用且已开通同声传译 V2.0 免费包，然后重新触发 `Xunfei V2 Live Smoke`；若 rawUpgrade=101 则握手协议可继续验证，若出现 35032/35002/35020 等则按对应错误处理，不切换方案。
+
+## 第七次 live smoke：真实成功（2026-12-28 10:58:27 UTC）
+
+- 用户回传 Codemagic `Xunfei V2 Live Smoke` 成功日志：
+  - `rawUpgrade=status=101`
+  - `handshake=success state=listening`
+  - `result handshakeListening=true asrFrames=12 transFrames=1`
+  - `TEST SUCCEEDED`（1 test，0 failures）
+- 验证范围：workflow 生成的短英文 16 kHz/16-bit/mono PCM → 讯飞 V2 真实握手 → 至少 1 条 ASR 与 1 条 trans 帧已通过。当前为 1 条短英文、1 条 trans 样本；真实脱敏 fixture 尚未保存，后续可保存到 `JingYiTests/Fixtures/XunfeiV2RedactedFixtures.swift`。
+- 代码侧握手/解码/诊断修复（`ff40db8`、`3307fd9`、`a6dc0a8`）与凭证修正后真实链路已验证；继续不切换 V1/DeepSeek 翻译方案。本次推送一并包含未推送的 `f05345a`。
+
+## 新增 `ios-unsigned-ipa` workflow（2026-12-28）
+
+- `codemagic.yaml` 追加独立 workflow `ios-unsigned-ipa`（显示名 `iOS Unsigned IPA`）：
+  - Xcode 16.4、`Release`、`sdk iphoneos`、`destination='generic/platform=iOS'`；
+  - `xcodebuild build` 设置 `CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""`，固定 `-derivedDataPath DerivedData-unsigned`；
+  - 将 `DerivedData-unsigned/Build/Products/Release-iphoneos/JingYi.app` 放入 `Payload/JingYi.app`，压缩为 `JingYi-unsigned.ipa`，日志打印实际路径与字节大小；
+  - artifact 上传 `JingYi-unsigned.ipa` 与 `ci-logs/ios-unsigned-ipa-build.log`；不配置签名证书、不做 TestFlight/App Store 上传、不引入任何新密钥。
+- README 已记录该 workflow 与 Windows Sideloadly + 免费 Apple ID 自签（7 天）用法；PyYAML 校验 `codemagic.yaml` 三个 workflow 结构。

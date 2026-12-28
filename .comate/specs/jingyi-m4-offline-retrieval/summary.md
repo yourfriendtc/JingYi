@@ -79,6 +79,7 @@
 
 - 本轮改动提交并推送至 `main`：`8adf66d Add M4 offline knowledge retrieval and disable DeepSeek thinking`、`56f3ea0 Use plain privacy section in knowledge base settings`；未修改 `.github/workflows/ios-test.yml` 与 `codemagic.yaml`，未轮询。
 - **Codemagic 新构建实际结果（用户提供日志片段，2026-12-28 01:51:47）**：构建与测试运行完成，日志 `Testing started completed`（30.764 秒）与 **`** TEST SUCCEEDED **`**。粘贴片段只含尾部结果行，未包含提交号与 `Executed … tests` 计数行，因此测试计数未在日志中直接看到（静态发现 383 个测试方法、79 个 Swift 文件）。按时间顺序对应最新提交 `56f3ea0`（含 `8adf66d` 的 M3 thinking 修正与 M4 实现）；M3 thinking 修正与 M4 离线阶段已完成真实编译与全量单测；真实 DeepSeek 接口/Key、真实讯飞 V2.0、真机音频、人工视觉验收与 `NLEmbedding` 实际召回仍为待验证。
+- **第二次 Codemagic 日志片段（用户提供，2026-12-28 02:05:52）**：`Testing started completed`（42.568 秒）与 **`** TEST SUCCEEDED **`**；按时间顺序对应文档提交 `76426f1`（仅 README/spec 文档，代码与 `56f3ea0` 相同）。粘贴片段同样未含提交号与 `Executed … tests` 计数行，静态发现仍为 383 个测试方法、79 个 Swift 文件。
 
 ## 6. 未验证项
 

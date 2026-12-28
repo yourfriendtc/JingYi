@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 运行态字幕舞台（docs/01 §3）：横屏左右双栏（字幕约 55% / 回答约 45%），竖屏上下（字幕约 50% / 回答约 50%）。
+/// 运行态字幕舞台（docs/01 §3）：横屏与竖屏均为字幕区约 45% / 回答区约 55%。
 /// 自动流程进入后零操作；除右上角始终可见的低对比度「退出字幕」确认入口外无其他控件；
 /// 字号统一来自 `DisplaySettingsStore.fontScale` + `DisplayStyle`；DEBUG 演示时左上角显示「演示模式」。
 @MainActor
@@ -21,7 +21,7 @@ struct SubtitleStageView: View {
                     if isLandscape {
                         HStack(alignment: .top, spacing: 0) {
                             LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale)
-                                .frame(width: geometry.size.width * 0.55)
+                                .frame(width: geometry.size.width * 0.45)
                             Rectangle()
                                 .fill(DisplayStyle.ink.opacity(0.08))
                                 .frame(width: 1)
@@ -31,7 +31,7 @@ struct SubtitleStageView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 0) {
                             LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale)
-                                .frame(height: geometry.size.height * 0.50)
+                                .frame(height: geometry.size.height * 0.45)
                             Rectangle()
                                 .fill(DisplayStyle.ink.opacity(0.08))
                                 .frame(height: 1)

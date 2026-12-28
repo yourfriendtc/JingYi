@@ -348,7 +348,7 @@ check(
         "0xF6 / 255.0",
         "0x15 / 255.0",
         "case .englishCaption: return 30",
-        "case .chineseCaption: return 32",
+        "case .chineseCaption: return 28",
     )),
 )
 

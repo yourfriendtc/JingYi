@@ -56,12 +56,12 @@ final class AnswerPresentationTests: XCTestCase {
         )
     }
 
-    func testPausedSuffixOnlyForCancelledWithBody() {
+    func testPausedSuffixIsDisabledForCancelledAnswers() {
         let cancelledWithChinese = makeAnswer(status: .cancelled, chinese: "已显示部分", mode: .general)
-        XCTAssertEqual(AnswerPresentation.pausedSuffix(for: cancelledWithChinese), "（已暂停）")
+        XCTAssertNil(AnswerPresentation.pausedSuffix(for: cancelledWithChinese))
 
         let cancelledWithEnglish = makeAnswer(status: .cancelled, english: "Partial", mode: .general)
-        XCTAssertEqual(AnswerPresentation.pausedSuffix(for: cancelledWithEnglish), "（已暂停）")
+        XCTAssertNil(AnswerPresentation.pausedSuffix(for: cancelledWithEnglish))
 
         let cancelledEmpty = makeAnswer(status: .cancelled)
         XCTAssertNil(AnswerPresentation.pausedSuffix(for: cancelledEmpty))
@@ -86,18 +86,24 @@ final class AnswerPresentationTests: XCTestCase {
 
     func testVisibilityRules() {
         XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .queued)))
-        XCTAssertTrue(AnswerPresentation.isVisible(makeAnswer(status: .streaming, chinese: "部分")))
+        XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .streaming, chinese: "部分")))
         XCTAssertTrue(AnswerPresentation.isVisible(makeAnswer(status: .completed, chinese: "完成")))
+        XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .completed, chinese: "   ", english: "")))
         XCTAssertTrue(AnswerPresentation.isVisible(makeAnswer(status: .failed, errorMessage: "AI 服务暂时不可用")))
-        XCTAssertTrue(AnswerPresentation.isVisible(makeAnswer(status: .cancelled, chinese: "已显示")))
+        XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .failed, errorMessage: nil)))
+        XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .failed, errorMessage: "")))
+        XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .cancelled, chinese: "已显示")))
         XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .cancelled)))
     }
 
     func testAnswerFontRolesFollowSharedFontScale() {
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 0.85), 22.1, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.0), 26.0, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.25), 32.5, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.5), 39.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 1.0), 30.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseCaption, scale: 1.0), 28.0, accuracy: 0.0001)
+
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 0.85), 19.55, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.0), 23.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.25), 28.75, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.5), 34.5, accuracy: 0.0001)
 
         XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 0.85), 21.25, accuracy: 0.0001)
         XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 1.0), 25.0, accuracy: 0.0001)

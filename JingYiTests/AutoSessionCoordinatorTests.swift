@@ -364,8 +364,10 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(engine.finishCount, 1)
         let cancelled = coordinator.answers[0]
         XCTAssertEqual(cancelled.status, .cancelled)
-        XCTAssertEqual(cancelled.chinese, "流式正文", "切后台保留已显示正文")
-        XCTAssertEqual(AnswerPresentation.pausedSuffix(for: cancelled), "（已暂停）")
+        XCTAssertEqual(cancelled.chinese, "流式正文", "切后台保留字段但 UI 不显示未完成回答")
+        XCTAssertNil(AnswerPresentation.pausedSuffix(for: cancelled))
+        XCTAssertFalse(AnswerPresentation.isVisible(cancelled))
+        XCTAssertTrue(coordinator.visibleAnswers.isEmpty)
 
         scheduler.advance(by: 5)
         XCTAssertEqual(coordinator.answers.count, 1, "切后台丢弃 pending 陈述，不补发回答")
@@ -392,7 +394,7 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         }
         XCTAssertEqual(client.requestCount, 2)
         XCTAssertEqual(coordinator.answers[1].chinese, "新字幕回答")
-        XCTAssertEqual(coordinator.visibleAnswers.count, 2)
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[1].id])
     }
 
     func testAIFailureDoesNotBlockCaptionUpdates() async {
@@ -474,7 +476,8 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(statementAnswer.mode, .general)
         XCTAssertFalse(statementAnswer.chinese.isEmpty)
         XCTAssertFalse(statementAnswer.english.isEmpty)
-        XCTAssertEqual(coordinator.visibleAnswers.count, 2)
+        XCTAssertEqual(coordinator.visibleAnswers.count, 1)
+        XCTAssertEqual(coordinator.visibleAnswers.first?.id, statementAnswer.id)
         XCTAssertEqual(client.requests.count, 2)
 
         await coordinator.stop()

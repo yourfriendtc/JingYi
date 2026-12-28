@@ -247,7 +247,7 @@ check(
     )),
 )
 check(
-    "DisplayStyle: four text base sizes 30/32/26/25 and label/status 15",
+    "DisplayStyle: four text base sizes 30/28/23/25 (CN 2 smaller) and label/status 15",
     all(token in style_file for token in (
         "case englishCaption",
         "case chineseCaption",
@@ -256,8 +256,8 @@ check(
         "case label",
         "case status",
         "case .englishCaption: return 30",
-        "case .chineseCaption: return 32",
-        "case .chineseAnswer: return 26",
+        "case .chineseCaption: return 28",
+        "case .chineseAnswer: return 23",
         "case .englishAnswer: return 25",
         "case .label, .status: return 15",
     )),
@@ -377,7 +377,7 @@ check(
         "DisplayStyle.font(for: .label, scale: scale)",
         "DisplayStyle.font(for: .status, scale: scale)",
         "AnswerPresentation.sourceLabel",
-        "AnswerPresentation.pausedSuffix",
+        "AnswerPresentation.errorText",
     )),
 )
 check(

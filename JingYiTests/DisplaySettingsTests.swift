@@ -58,8 +58,8 @@ final class DisplayStyleTests: XCTestCase {
 
     func testBaseFontSizesForFourTextTypes() {
         XCTAssertEqual(DisplayStyle.baseFontSize(for: .englishCaption), 30, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.baseFontSize(for: .chineseCaption), 32, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.baseFontSize(for: .chineseAnswer), 26, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.baseFontSize(for: .chineseCaption), 28, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.baseFontSize(for: .chineseAnswer), 23, accuracy: 0.0001)
         XCTAssertEqual(DisplayStyle.baseFontSize(for: .englishAnswer), 25, accuracy: 0.0001)
         XCTAssertEqual(DisplayStyle.baseFontSize(for: .label), 15, accuracy: 0.0001)
         XCTAssertEqual(DisplayStyle.baseFontSize(for: .status), 15, accuracy: 0.0001)
@@ -69,8 +69,8 @@ final class DisplayStyleTests: XCTestCase {
         let scales: [Double] = [0.80, 0.85, 1.0, 1.25, 1.5, 1.6]
         let expected: [DisplayTextRole: [Double]] = [
             .englishCaption: [24.0, 25.5, 30.0, 37.5, 45.0, 48.0],
-            .chineseCaption: [25.6, 27.2, 32.0, 40.0, 48.0, 51.2],
-            .chineseAnswer: [20.8, 22.1, 26.0, 32.5, 39.0, 41.6],
+            .chineseCaption: [22.4, 23.8, 28.0, 35.0, 42.0, 44.8],
+            .chineseAnswer: [18.4, 19.55, 23.0, 28.75, 34.5, 36.8],
             .englishAnswer: [20.0, 21.25, 25.0, 31.25, 37.5, 40.0]
         ]
         for (role, values) in expected {
@@ -99,7 +99,7 @@ final class DisplayStyleTests: XCTestCase {
     func testScaledFontSizeClampsOutOfRangeScaleFirst() {
         XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 10.0), 48.0, accuracy: 0.0001)
         XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 0.01), 24.0, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: .infinity), 26.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: .infinity), 23.0, accuracy: 0.0001)
     }
 }
 

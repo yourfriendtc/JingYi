@@ -392,7 +392,7 @@ check(
 
 presentation_file = read(ROOT / "JingYi/Domain/AnswerPresentation.swift")
 check(
-    "AnswerPresentation: labels / source title / paused suffix / error / visibility pure functions",
+    "AnswerPresentation: labels / source title / paused suffix disabled / error / completed+failed-only visibility",
     all(token in presentation_file for token in (
         'static let pausedSuffix = "（已暂停）"',
         'static let preparedLabel = "备课资料"',
@@ -405,11 +405,13 @@ check(
         "case .some(.general):",
         "return generalLabel",
         "static func pausedSuffix(for answer: AIAnswer) -> String?",
-        "guard answer.status == .cancelled, hasBody(answer) else { return nil }",
+        "return nil",
         "static func errorText(for answer: AIAnswer) -> String?",
         "guard answer.status == .failed,",
         "static func isVisible(_ answer: AIAnswer) -> Bool",
-        "case .queued:",
+        "case .completed:",
+        "case .failed:",
+        "case .queued, .streaming, .cancelled:",
         "return false",
     )),
 )
@@ -423,7 +425,7 @@ check(
         "@Observable",
         "final class AnswerPipeline",
         "static let maxStoredAnswers = 50",
-        "static let visibleAnswerLimit = 3",
+        "static let visibleAnswerLimit = 1",
         "guard workerTask == nil, !queue.pending.isEmpty else { return }",
         "workerGeneration &+= 1",
         "private(set) var runningJobID: UUID?",
@@ -454,10 +456,10 @@ check(
     )),
 )
 check(
-    "AnswerPipeline: retry once reusing same id with body cleared; auth pause; cancel keeps body",
+    "AnswerPipeline: retry once reusing same id with body cleared and no retry notice; auth pause; cancel keeps body hidden",
     all(token in pipeline_file for token in (
         "llmError.isRetryable && attempt == 0",
-        "markFailed(job.id, message: Self.retryNoticeMessage)",
+        "// 重试过程不显示“失败/重试”提示，也不展示半成品；清空后重试同一答案 id。",
         "clearBody(job.id)",
         "await sleep(retryDelay + jitter)",
         "llmError.isConfigurationPause",
@@ -468,7 +470,9 @@ check(
         "markCancelled(runningID)",
         "func reset()",
         "func resumeAfterConfigurationFix()",
-    )),
+    ))
+    and "retryNoticeMessage" not in pipeline_file
+    and "markFailed(job.id, message: Self.retryNoticeMessage)" not in pipeline_file,
 )
 check("AnswerPipeline never mutates captions", "var captions" not in pipeline_file and "captions[" not in pipeline_file)
 
@@ -552,36 +556,38 @@ check(
     and caption_file.count("fixedSize(horizontal: false, vertical: true)") >= 3,
 )
 check(
-    "AIAnswerColumn: labels/paused/error + answer font roles + shared scale + wrap + latest-at-top without auto-scroll",
+    "AIAnswerColumn: latest visible completed/failed only, failed error line only, shared scale, wrap, no auto-scroll",
     all(token in answer_file for token in (
         "struct AIAnswerColumn: View",
         "let answers: [AIAnswer]",
         "let scale: Double",
         "private var latestAnswer: AIAnswer?",
-        "answers.last",
+        "answers.last(where: AnswerPresentation.isVisible)",
         "ScrollView(.vertical, showsIndicators: true)",
         "answerCard(answer)",
         ".id(answer.id)",
         ".id(latestAnswer?.id)",
         "AnswerPresentation.sourceLabel(mode: answer.mode, sourceTitles: answer.sourceTitles)",
-        "AnswerPresentation.pausedSuffix(for: answer)",
         "AnswerPresentation.errorText(for: answer)",
+        "if let error = AnswerPresentation.errorText(for: answer) {",
         "DisplayStyle.font(for: .label, scale: scale)",
         "DisplayStyle.font(for: .status, scale: scale)",
         "DisplayStyle.font(for: .chineseAnswer, scale: scale)",
         "DisplayStyle.font(for: .englishAnswer, scale: scale)",
     ))
+    and "pausedSuffix" not in answer_file
     and "ScrollViewReader" not in answer_file
     and "scrollToBottom" not in answer_file
     and "answer-bottom-anchor" not in answer_file
     and ".scrollDisabled" not in answer_file
     and ".onChange" not in answer_file
+    and "animation" not in answer_file.lower()
     and answer_file.count("fixedSize(horizontal: false, vertical: true)") >= 4
     and answer_file.count("lineLimit") == 1
     and ".lineLimit(1)" in answer_file,
 )
 check(
-    "SubtitleStageView: two-column landscape/portrait layout (55/45, 50/50), shared fontScale, demo label, hidden system UI",
+    "SubtitleStageView: two-column landscape/portrait layout (45/55 both), shared fontScale, demo label, hidden system UI",
     all(token in view_file for token in (
         "let coordinator: AutoSessionCoordinator",
         "let displaySettings: DisplaySettingsStore",
@@ -592,8 +598,8 @@ check(
         "VStack(alignment: .leading, spacing: 0)",
         "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale)",
         "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale)",
-        "geometry.size.width * 0.55",
-        "geometry.size.height * 0.50",
+        "geometry.size.width * 0.45",
+        "geometry.size.height * 0.45",
         'Text("演示模式")',
         ".statusBarHidden(true)",
         ".persistentSystemOverlays(.hidden)",
@@ -668,8 +674,9 @@ REQUIRED_TESTS = {
         "testAuthenticationErrorDoesNotRetryPausesAndFailsFast",
         "testAuthenticationErrorDropsPendingStatements",
         "testEmptyResponseMarksFailedWithoutRetry",
-        "testCancelAllForSuspendPreservesBodyCancelsPendingAndDoesNotReplay",
-        "testVisibleAnswersKeepsLatestThreeCompletedAnswers",
+        "testCancelAllForSuspendHidesIncompleteAnswersAndKeepsPreviouslyCompletedFinal",
+        "testVisibleAnswersKeepsOnlyLatestCompletedAnswer",
+        "testStreamingAnswerHiddenUntilCompletedThenReplacesPreviousFinal",
         "testCandidatesProviderFeedsPromptAndSourceTitlesResolve",
         "testPartialStreamingUpdatesModeBeforeBodyAndReplacesBody",
     ],
@@ -683,7 +690,7 @@ REQUIRED_TESTS = {
     "JingYiTests/AnswerPresentationTests.swift": [
         "testSourceLabelMappingForAllModes",
         "testSourceTitleAppendedOnlyForPreparedAndMixed",
-        "testPausedSuffixOnlyForCancelledWithBody",
+        "testPausedSuffixIsDisabledForCancelledAnswers",
         "testErrorTextOnlyForFailed",
         "testVisibilityRules",
         "testAnswerFontRolesFollowSharedFontScale",

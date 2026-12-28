@@ -15,8 +15,7 @@ let defaultAnswerPipelineSleep: @Sendable (TimeInterval) async -> Void = { secon
 @Observable
 final class AnswerPipeline {
     static let maxStoredAnswers = 50
-    static let visibleAnswerLimit = 3
-    static let retryNoticeMessage = "AI 回答暂时不可用，正在重试…"
+    static let visibleAnswerLimit = 1
 
     @ObservationIgnored private let client: LLMClient
     @ObservationIgnored private let candidatesProvider: @MainActor (AnswerJob) -> [KnowledgeHit]
@@ -180,7 +179,8 @@ final class AnswerPipeline {
                     return
                 }
                 if llmError.isRetryable && attempt == 0 {
-                    markFailed(job.id, message: Self.retryNoticeMessage)
+                    // 重试过程不显示“失败/重试”提示，也不展示半成品；清空后重试同一答案 id。
+                    clearBody(job.id)
                     attempt += 1
                     let jitter = retryDelay > 0 ? Double.random(in: 0...(retryDelay * 0.2)) : 0
                     await sleep(retryDelay + jitter)
@@ -247,6 +247,10 @@ final class AnswerPipeline {
 
     private func markFailed(_ id: UUID, message: String) {
         guard let index = answerIndex(for: id) else { return }
+        answers[index].chinese = ""
+        answers[index].english = ""
+        answers[index].mode = nil
+        answers[index].sourceTitles = []
         answers[index].status = .failed
         answers[index].errorMessage = message
         answers[index].completedAt = Date()

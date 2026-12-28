@@ -327,7 +327,8 @@ final class AnswerPipelineTests: XCTestCase {
         await waitUntilCondition { pipeline.answers.first?.status == .failed }
 
         XCTAssertEqual(pipeline.answers[0].errorMessage, "AI 服务鉴权失败，请检查设置")
-        XCTAssertEqual(pipeline.answers[0].chinese, "部分正文", "失败时保留已显示正文")
+        XCTAssertEqual(pipeline.answers[0].chinese, "", "失败时清空半截正文")
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [pipeline.answers[0].id])
         XCTAssertEqual(pipeline.answers[1].status, .cancelled)
         XCTAssertEqual(pipeline.answers[2].status, .cancelled)
         XCTAssertEqual(pipeline.answers[1].chinese, "")
@@ -351,20 +352,29 @@ final class AnswerPipelineTests: XCTestCase {
 
     // MARK: - Suspend / cancel
 
-    func testCancelAllForSuspendPreservesBodyCancelsPendingAndDoesNotReplay() async {
+    func testCancelAllForSuspendHidesIncompleteAnswersAndKeepsPreviouslyCompletedFinal() async {
         let gate = AsyncGate()
         let client = FakeLLMClient(scripts: [
+            [generalAnswer(zh: "已完成的最终回答", en: "Final answer")],
             [.delta("<use>general</use><sources>none</sources><zh>已显示部分</zh>"), .wait(gate)],
             [generalAnswer(zh: "新回答", en: "New answer")]
         ])
         let pipeline = makePipeline(client: client)
+        let q0 = makeJob(english: "Why zero?")
         let q1 = makeJob(english: "Why first?")
         let s1 = makeJob(kind: .statement, english: "Pending statement.", chinese: "待处理陈述。")
 
+        pipeline.enqueue(q0)
+        await waitUntilCondition { pipeline.answers.first?.status == .completed }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q0.id])
+
         pipeline.enqueue(q1)
         await waitUntilCondition {
-            pipeline.answers.first?.chinese == "已显示部分" && pipeline.answers.first?.status == .streaming
+            pipeline.answers.count == 2 &&
+            pipeline.answers[1].chinese == "已显示部分" &&
+            pipeline.answers[1].status == .streaming
         }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q0.id], "streaming 不显示，继续显示上一条最终答案")
         pipeline.enqueue(s1)
         XCTAssertEqual(pipeline.pendingJobCount, 1)
 
@@ -372,34 +382,33 @@ final class AnswerPipelineTests: XCTestCase {
 
         XCTAssertFalse(pipeline.isWorking)
         XCTAssertEqual(pipeline.pendingJobCount, 0)
-        let cancelled = pipeline.answers[0]
+        let cancelled = pipeline.answers[1]
         XCTAssertEqual(cancelled.status, .cancelled)
-        XCTAssertEqual(cancelled.chinese, "已显示部分", "保留已显示正文")
-        XCTAssertEqual(cancelled.mode, .general)
-        XCTAssertNotNil(cancelled.completedAt)
-        XCTAssertEqual(AnswerPresentation.pausedSuffix(for: cancelled), "（已暂停）")
-        let cancelledPending = pipeline.answers[1]
+        XCTAssertEqual(cancelled.chinese, "已显示部分", "保留字段但 UI 不显示未完成回答")
+        XCTAssertNil(AnswerPresentation.pausedSuffix(for: cancelled))
+        XCTAssertFalse(AnswerPresentation.isVisible(cancelled))
+        let cancelledPending = pipeline.answers[2]
         XCTAssertEqual(cancelledPending.status, .cancelled)
-        XCTAssertEqual(cancelledPending.chinese, "")
         XCTAssertFalse(AnswerPresentation.isVisible(cancelledPending))
-        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q1.id])
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q0.id], "R5 已显示的最终回答仍保留")
 
         gate.open()
         try? await Task.sleep(nanoseconds: 5_000_000)
-        XCTAssertEqual(client.requestCount, 1, "取消后不得重放旧任务")
-        XCTAssertEqual(pipeline.answers[0].status, .cancelled)
-        XCTAssertEqual(pipeline.answers[0].chinese, "已显示部分")
+        XCTAssertEqual(client.requestCount, 2, "取消后不得重放旧任务")
+        XCTAssertEqual(pipeline.answers[1].status, .cancelled)
+        XCTAssertEqual(pipeline.answers[1].chinese, "已显示部分")
 
         let q2 = makeJob(english: "Why new?")
         pipeline.enqueue(q2)
-        await waitUntilCondition { pipeline.answers.count == 3 && pipeline.answers[2].status == .completed }
-        XCTAssertEqual(client.requestCount, 2)
-        XCTAssertEqual(pipeline.answers[2].chinese, "新回答")
+        await waitUntilCondition { pipeline.answers.count == 4 && pipeline.answers[3].status == .completed }
+        XCTAssertEqual(client.requestCount, 3)
+        XCTAssertEqual(pipeline.answers[3].chinese, "新回答")
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q2.id], "新最终回答完成后一次性替换")
     }
 
     // MARK: - Visibility / candidates / streaming
 
-    func testVisibleAnswersKeepsLatestThreeCompletedAnswers() async {
+    func testVisibleAnswersKeepsOnlyLatestCompletedAnswer() async {
         let client = FakeLLMClient(scripts: [
             [generalAnswer(zh: "回答0", en: "Answer 0")],
             [generalAnswer(zh: "回答1", en: "Answer 1")],
@@ -414,8 +423,36 @@ final class AnswerPipelineTests: XCTestCase {
             pipeline.answers.count == 4 && pipeline.answers.allSatisfy { $0.status == .completed }
         }
         XCTAssertEqual(pipeline.answers.count, 4)
-        XCTAssertEqual(pipeline.visibleAnswers.count, 3)
-        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [jobs[1].id, jobs[2].id, jobs[3].id])
+        XCTAssertEqual(pipeline.visibleAnswers.count, 1)
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [jobs[3].id])
+    }
+
+    func testStreamingAnswerHiddenUntilCompletedThenReplacesPreviousFinal() async {
+        let gate = AsyncGate()
+        let client = FakeLLMClient(scripts: [
+            [generalAnswer(zh: "旧回答", en: "Old")],
+            [.delta("<use>general</use><sources>none</sources><zh>新半成品</zh>"), .wait(gate)]
+        ])
+        let pipeline = makePipeline(client: client)
+        let j1 = makeJob(english: "Q1?")
+        let j2 = makeJob(english: "Q2?")
+
+        pipeline.enqueue(j1)
+        await waitUntilCondition { pipeline.answers.first?.status == .completed }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [j1.id])
+
+        pipeline.enqueue(j2)
+        await waitUntilCondition {
+            pipeline.answers.count == 2 &&
+            pipeline.answers[1].status == .streaming &&
+            pipeline.answers[1].chinese == "新半成品"
+        }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [j1.id], "streaming 期间继续显示上一条最终答案")
+
+        gate.open()
+        await waitUntilCondition { pipeline.answers[1].status == .completed }
+        XCTAssertEqual(pipeline.visibleAnswers.count, 1)
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [j2.id], "完成后一次性替换最新一条")
     }
 
     func testCandidatesProviderFeedsPromptAndSourceTitlesResolve() async {
@@ -492,11 +529,13 @@ final class AnswerPipelineTests: XCTestCase {
         XCTAssertEqual(pipeline.answers[0].chinese, "")
         XCTAssertEqual(pipeline.answers[0].english, "")
         XCTAssertEqual(pipeline.answers[0].sourceTitles, [], "sourceTitles 仅在 finish 后写入")
+        XCTAssertTrue(pipeline.visibleAnswers.isEmpty, "streaming 半成品不进入 UI")
 
         gate1.open()
         await waitUntilCondition { pipeline.answers.first?.chinese == "第一段" }
         XCTAssertEqual(pipeline.answers[0].status, .streaming)
         XCTAssertEqual(pipeline.answers[0].english, "")
+        XCTAssertTrue(pipeline.visibleAnswers.isEmpty, "streaming 期间仍不显示半成品")
 
         gate2.open()
         await waitUntilCondition { pipeline.answers.first?.status == .completed }
@@ -506,5 +545,6 @@ final class AnswerPipelineTests: XCTestCase {
         XCTAssertEqual(answer.english, "Second")
         XCTAssertEqual(answer.sourceTitles, ["细胞分裂"])
         XCTAssertNotNil(answer.completedAt)
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [answer.id])
     }
 }

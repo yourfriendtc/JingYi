@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// 右栏：AI 回答（docs/01 §3.3，2026-12-28 真机确认修改）。
-/// 固定从顶部展示当前最新一条可见回答；流式更新时原地增长文字，不自动滚动；
-/// 过长时允许用户手动滑动查看，但 App 不自动滚动。
-/// 来源标签（`备课资料` / `备课资料 + AI 补充` / `AI 综合回答`）、`（已暂停）` 小字、中文回答、English answer、错误行；
+/// 右栏：AI 最终回答（2026-12-28 真机确认最终规则）。
+/// 只展示最新一条 `.completed` 的最终回答（或 `.failed` 的简短错误行）；
+/// 不展示 queued / streaming / cancelled / 重试过程 / 正在生成占位，不做动画；
+/// 新回答生成期间继续显示上一条最终答案，完成后一次性替换；顶部固定、不自动滚动，过长允许手动滑动。
 /// 字号统一来自 `DisplayStyle` × `fontScale`；自动换行不截断；无任何控件。
 @MainActor
 struct AIAnswerColumn: View {
@@ -11,7 +11,7 @@ struct AIAnswerColumn: View {
     let scale: Double
 
     private var latestAnswer: AIAnswer? {
-        answers.last
+        answers.last(where: AnswerPresentation.isVisible)
     }
 
     var body: some View {
@@ -30,49 +30,41 @@ struct AIAnswerColumn: View {
         .id(latestAnswer?.id)
     }
 
+    @ViewBuilder
     private func answerCard(_ answer: AIAnswer) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let label = AnswerPresentation.sourceLabel(mode: answer.mode, sourceTitles: answer.sourceTitles) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+        if let error = AnswerPresentation.errorText(for: answer) {
+            // failed 只显示简短错误行，不显示半截正文或来源标签。
+            Text(error)
+                .font(DisplayStyle.font(for: .status, scale: scale))
+                .foregroundStyle(DisplayStyle.ink.opacity(0.55))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                if let label = AnswerPresentation.sourceLabel(mode: answer.mode, sourceTitles: answer.sourceTitles) {
                     Text(label)
                         .font(DisplayStyle.font(for: .label, scale: scale))
                         .foregroundStyle(DisplayStyle.ink.opacity(0.72))
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if let paused = AnswerPresentation.pausedSuffix(for: answer) {
-                        Text(paused)
-                            .font(DisplayStyle.font(for: .status, scale: scale))
-                            .foregroundStyle(DisplayStyle.ink.opacity(0.55))
-                    }
                 }
-            } else if let paused = AnswerPresentation.pausedSuffix(for: answer) {
-                Text(paused)
-                    .font(DisplayStyle.font(for: .status, scale: scale))
-                    .foregroundStyle(DisplayStyle.ink.opacity(0.55))
+                if !answer.chinese.isEmpty {
+                    Text(answer.chinese)
+                        .font(DisplayStyle.font(for: .chineseAnswer, scale: scale))
+                        .foregroundStyle(DisplayStyle.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !answer.english.isEmpty {
+                    Text(answer.english)
+                        .font(DisplayStyle.font(for: .englishAnswer, scale: scale))
+                        .foregroundStyle(DisplayStyle.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if !answer.chinese.isEmpty {
-                Text(answer.chinese)
-                    .font(DisplayStyle.font(for: .chineseAnswer, scale: scale))
-                    .foregroundStyle(DisplayStyle.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !answer.english.isEmpty {
-                Text(answer.english)
-                    .font(DisplayStyle.font(for: .englishAnswer, scale: scale))
-                    .foregroundStyle(DisplayStyle.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let error = AnswerPresentation.errorText(for: answer) {
-                Text(error)
-                    .font(DisplayStyle.font(for: .status, scale: scale))
-                    .foregroundStyle(DisplayStyle.ink.opacity(0.55))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }

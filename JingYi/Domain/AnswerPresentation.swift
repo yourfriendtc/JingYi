@@ -32,13 +32,13 @@ enum AnswerPresentation {
         return base + sourceTitleSeparator + title
     }
 
-    /// 仅 `cancelled` 且已有正文时显示 `（已暂停）`；空正文 cancelled 不显示卡片。
+    /// 新规则（2026-12-28）：只展示已完成的最终答案；cancelled/streaming/queued 不展示，不再显示“（已暂停）”。
     static func pausedSuffix(for answer: AIAnswer) -> String? {
-        guard answer.status == .cancelled, hasBody(answer) else { return nil }
-        return Self.pausedSuffix
+        _ = answer
+        return nil
     }
 
-    /// `failed` 时显示简短错误行（不弹窗、不显示原始响应）。
+    /// `failed` 时显示简短错误行（不弹窗、不显示原始响应/半截正文）。
     static func errorText(for answer: AIAnswer) -> String? {
         guard answer.status == .failed,
               let message = answer.errorMessage,
@@ -48,15 +48,16 @@ enum AnswerPresentation {
         return message
     }
 
-    /// 右栏可见性：`queued` 不显示；`cancelled` 且无正文不显示；其余（streaming / completed / failed）显示。
+    /// 右栏可见性：只展示 `.completed`（有正文）与带简短错误信息的 `.failed`；
+    /// `.queued` / `.streaming` / `.cancelled` 一律隐藏；R5 已完成的最终回答仍保留。
     static func isVisible(_ answer: AIAnswer) -> Bool {
         switch answer.status {
-        case .queued:
+        case .completed:
+            return hasBody(answer)
+        case .failed:
+            return errorText(for: answer) != nil
+        case .queued, .streaming, .cancelled:
             return false
-        case .cancelled:
-            return hasBody(answer) || (answer.errorMessage?.isEmpty == false)
-        default:
-            return true
         }
     }
 

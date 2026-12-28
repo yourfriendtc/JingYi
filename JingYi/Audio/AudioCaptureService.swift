@@ -263,11 +263,12 @@ final class AudioCaptureService: AudioInputGainControlling {
         guard format.sampleRate > 0, format.channelCount > 0 else {
             throw AudioCaptureError.invalidInputFormat
         }
+        let fallbackGain = configuration.effectiveInputGain
         guard let pipeline = AudioConversionPipeline(
             inputFormat: format,
             targetSampleRate: Double(configuration.sampleRate),
             inputGainProvider: { [weak self] in
-                self?.currentInputGain ?? configuration.effectiveInputGain
+                self?.currentInputGain ?? fallbackGain
             }
         ) else {
             throw AudioCaptureError.converterUnavailable

@@ -83,8 +83,12 @@ struct KnowledgeBaseView: View {
                         activeAlert = .clearAll
                     }
                     .disabled(store.documents.isEmpty)
-                } footer: {
+                }
+
+                Section("隐私说明") {
                     Text("备课资料保存在本机；生成回答时，最多 top 8 候选片段会发送给配置的 AI 服务商；不会把全部资料上传为训练数据。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
             .scrollContentBackground(.hidden)

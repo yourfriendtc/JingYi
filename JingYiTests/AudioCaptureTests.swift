@@ -73,13 +73,17 @@ final class AudioCaptureTests: XCTestCase {
             channels: 1,
             interleaved: true
         ))
+        let frameCount = AVAudioFrameCount(AudioChunk.samplesPerChunk)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(
             pcmFormat: format,
-            frameCapacity: AudioChunk.samplesPerChunk
+            frameCapacity: frameCount
         ))
-        buffer.frameLength = AudioChunk.samplesPerChunk
-        let channel = try XCTUnwrap(buffer.int16ChannelData?[0])
-        for index in 0..<Int(AudioChunk.samplesPerChunk) {
+        buffer.frameLength = frameCount
+        guard let channel = buffer.int16ChannelData?[0] else {
+            XCTFail("expected int16 channel data")
+            return
+        }
+        for index in 0..<Int(frameCount) {
             channel[index] = 100
         }
 

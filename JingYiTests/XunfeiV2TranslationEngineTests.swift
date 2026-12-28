@@ -150,6 +150,7 @@ final class XunfeiV2TranslationEngineTests: XCTestCase {
         await waitUntilCondition { audioSleeper.calls.count >= 3 }
         XCTAssertTrue(audioSleeper.calls.prefix(3).allSatisfy { abs($0 - 0.04) < 0.0001 })
         XCTAssertTrue(socket.sentTexts.isEmpty)
+        XCTAssertEqual(socket.pingCount, 0, "正常发送音频期间不应发 ping")
 
         await engine.disconnect()
     }
@@ -180,21 +181,18 @@ final class XunfeiV2TranslationEngineTests: XCTestCase {
 
         clock.advance(5.0)
         pingSleeper.releaseNext()
-        await waitUntilCondition {
-            socket.sentTexts.filter { $0 == XunfeiV2WireRequest.pingMessage }.count == 1
-        }
+        await waitUntilCondition { socket.pingCount == 1 }
         await waitUntilCondition { pingSleeper.calls.count == 2 }
 
         clock.advance(4.0)
         pingSleeper.releaseNext()
         await waitUntilCondition { pingSleeper.calls.count == 3 }
-        XCTAssertEqual(socket.sentTexts.filter { $0 == XunfeiV2WireRequest.pingMessage }.count, 1)
+        XCTAssertEqual(socket.pingCount, 1)
 
         clock.advance(1.0)
         pingSleeper.releaseNext()
-        await waitUntilCondition {
-            socket.sentTexts.filter { $0 == XunfeiV2WireRequest.pingMessage }.count == 2
-        }
+        await waitUntilCondition { socket.pingCount == 2 }
+        XCTAssertTrue(socket.sentTexts.isEmpty, "ping 应为 WebSocket 协议级 ping，不得发送业务 JSON 文本")
 
         await engine.disconnect()
     }
@@ -216,6 +214,8 @@ final class XunfeiV2TranslationEngineTests: XCTestCase {
         await engine.finish()
 
         XCTAssertTrue(socket.sentTexts.contains(XunfeiV2WireRequest.endMessage))
+        XCTAssertEqual(socket.sentTexts, [XunfeiV2WireRequest.endMessage])
+        XCTAssertEqual(socket.pingCount, 0)
         XCTAssertGreaterThanOrEqual(socket.cancelCount, 1)
         await waitUntilCondition { recorder.states.contains(.idle) }
 

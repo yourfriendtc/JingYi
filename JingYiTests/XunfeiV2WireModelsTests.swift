@@ -143,9 +143,8 @@ final class XunfeiV2WireModelsTests: XCTestCase {
         )
     }
 
-    func testControlMessagesEndAndPing() {
+    func testControlMessageEndOnly() {
         XCTAssertEqual(XunfeiV2WireRequest.endMessage, "{\"end\":true}")
-        XCTAssertEqual(XunfeiV2WireRequest.pingMessage, "{\"ping\":true}")
     }
 
     func testFlexibleTypeEndParsing() throws {

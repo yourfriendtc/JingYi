@@ -7,6 +7,7 @@ final class FakeXunfeiV2Socket: XunfeiV2Socket, @unchecked Sendable {
     private var _connectedURLs: [URL] = []
     private var _sentTexts: [String] = []
     private var _sentBinaries: [Data] = []
+    private var _pingCount = 0
     private var _cancelCount = 0
     private var _receiveCallCount = 0
     private var incoming: [Result<XunfeiV2SocketMessage, Error>] = []
@@ -36,6 +37,12 @@ final class FakeXunfeiV2Socket: XunfeiV2Socket, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return _sentBinaries
+    }
+
+    var pingCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _pingCount
     }
 
     var cancelCount: Int {
@@ -101,6 +108,16 @@ final class FakeXunfeiV2Socket: XunfeiV2Socket, @unchecked Sendable {
             throw error
         }
         _sentBinaries.append(data)
+        lock.unlock()
+    }
+
+    func sendPing() async throws {
+        lock.lock()
+        if let error = sendError {
+            lock.unlock()
+            throw error
+        }
+        _pingCount += 1
         lock.unlock()
     }
 

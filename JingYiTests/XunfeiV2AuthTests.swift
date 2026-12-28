@@ -7,11 +7,11 @@ final class XunfeiV2AuthTests: XCTestCase {
     private let dummyAccessKeyId = "test-access-key-id"
     private let dummySecret = "test-api-secret"
     private let dummyUUID = "00000000-0000-0000-0000-000000000000"
-    private let dummyUTC = "2026-01-02 03:04:05+0000"
+    private let dummyUTC = "2026-01-02T03:04:05+0000"
 
-    private let expectedCanonical = "accessKeyId=test-access-key-id&appId=test-app-id&codec=pcm&lang=en&samplerate=16000&target_lang=cn&trans_type=normal&use_tts=false&utc=2026-01-02%2003%3A04%3A05%2B0000&uuid=00000000-0000-0000-0000-000000000000"
-    private let expectedSignature = "iK18rWk20a/0SePd9hfg0af4nAk="
-    private let expectedSignedURL = "wss://office-api-ast-dx.iflyaisol.com/ast/communicate/si?accessKeyId=test-access-key-id&appId=test-app-id&codec=pcm&lang=en&samplerate=16000&target_lang=cn&trans_type=normal&use_tts=false&utc=2026-01-02%2003%3A04%3A05%2B0000&uuid=00000000-0000-0000-0000-000000000000&signature=iK18rWk20a%2F0SePd9hfg0af4nAk%3D"
+    private let expectedCanonical = "accessKeyId=test-access-key-id&appId=test-app-id&codec=pcm&lang=en&samplerate=16000&target_lang=cn&trans_type=normal&use_tts=false&utc=2026-01-02T03%3A04%3A05%2B0000&uuid=00000000-0000-0000-0000-000000000000"
+    private let expectedSignature = "XzpqXhhIaSjPRJz30xAxhPBHe5A="
+    private let expectedSignedURL = "wss://office-api-ast-dx.iflyaisol.com/ast/communicate/si?accessKeyId=test-access-key-id&appId=test-app-id&codec=pcm&lang=en&samplerate=16000&target_lang=cn&trans_type=normal&use_tts=false&utc=2026-01-02T03%3A04%3A05%2B0000&uuid=00000000-0000-0000-0000-000000000000&signature=XzpqXhhIaSjPRJz30xAxhPBHe5A%3D"
 
     private func dummyParams() -> XunfeiV2AuthParams {
         XunfeiV2AuthParams.defaultParams(
@@ -54,9 +54,10 @@ final class XunfeiV2AuthTests: XCTestCase {
 
         let url = try XunfeiV2Auth.signedURL(params: params, apiSecret: dummySecret)
         XCTAssertEqual(url.absoluteString, expectedSignedURL)
-        XCTAssertTrue(url.absoluteString.contains("&signature=iK18rWk20a%2F0SePd9hfg0af4nAk%3D"))
-        XCTAssertFalse(url.absoluteString.contains("signature=iK18rWk20a/"))
+        XCTAssertTrue(url.absoluteString.contains("&signature=XzpqXhhIaSjPRJz30xAxhPBHe5A%3D"))
+        XCTAssertFalse(url.absoluteString.contains("signature=XzpqXhhIaSjPRJz30xAxhPBHe5A="))
         XCTAssertFalse(url.absoluteString.contains("+0000"))
+        XCTAssertTrue(url.absoluteString.contains("utc=2026-01-02T03%3A04%3A05%2B0000"))
     }
 
     func testDefaultsMatchConfirmedParams() {
@@ -110,7 +111,7 @@ final class XunfeiV2AuthTests: XCTestCase {
     }
 
     func testUTCFormatUsesPlusZeroZeroZeroZero() {
-        XCTAssertEqual(XunfeiV2Auth.utcString(fixedDate()), "2026-01-02 03:04:05+0000")
+        XCTAssertEqual(XunfeiV2Auth.utcString(fixedDate()), "2026-01-02T03:04:05+0000")
     }
 
     func testSignedURLUsesDistinctUUIDAndUTCValues() throws {
@@ -118,13 +119,13 @@ final class XunfeiV2AuthTests: XCTestCase {
             appId: dummyAppId,
             accessKeyId: dummyAccessKeyId,
             uuid: "uuid-one",
-            utc: "2026-01-02 03:04:05+0000"
+            utc: "2026-01-02T03:04:05+0000"
         )
         let second = XunfeiV2AuthParams.defaultParams(
             appId: dummyAppId,
             accessKeyId: dummyAccessKeyId,
             uuid: "uuid-two",
-            utc: "2026-01-02 03:04:06+0000"
+            utc: "2026-01-02T03:04:06+0000"
         )
         let firstURL = try XunfeiV2Auth.signedURL(params: first, apiSecret: dummySecret)
         let secondURL = try XunfeiV2Auth.signedURL(params: second, apiSecret: dummySecret)
@@ -132,8 +133,8 @@ final class XunfeiV2AuthTests: XCTestCase {
         XCTAssertNotEqual(firstURL, secondURL)
         XCTAssertTrue(firstURL.absoluteString.contains("uuid=uuid-one"))
         XCTAssertTrue(secondURL.absoluteString.contains("uuid=uuid-two"))
-        XCTAssertTrue(firstURL.absoluteString.contains("utc=2026-01-02%2003%3A04%3A05%2B0000"))
-        XCTAssertTrue(secondURL.absoluteString.contains("utc=2026-01-02%2003%3A04%3A06%2B0000"))
+        XCTAssertTrue(firstURL.absoluteString.contains("utc=2026-01-02T03%3A04%3A05%2B0000"))
+        XCTAssertTrue(secondURL.absoluteString.contains("utc=2026-01-02T03%3A04%3A06%2B0000"))
     }
 
     func testInvalidEndpointAndSchemeRejected() {

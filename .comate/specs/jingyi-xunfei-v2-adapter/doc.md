@@ -4,6 +4,8 @@
 范围：按用户提供的讯飞同声传译 V2.0 官方文档摘要，**新增独立的 V2 模块**（`XunfeiV2Auth`、`XunfeiV2WireModels`、`XunfeiV2TranslationEngine`）；**不修改 V1 占位文件、不改字段名假装兼容 V1、不改用其他翻译方案**。真机音频采集、真实 DeepSeek 接口/Key、M5 设置向导/Keychain、M6 真机验收继续保持待验证。
 前置事实：M4 离线阶段与 M3 thinking 修正已通过 Codemagic `56f3ea0` 构建（日志片段 `** TEST SUCCEEDED **`，2026-12-28 01:51:47；静态发现 383 个测试方法、79 个 Swift 文件）；当前 HEAD `0795e53`（仅文档）。仓库内没有任何真实讯飞 AppID/APIKey/APISecret、真实 sid 或真实录音。
 
+> **后续修正（2026-12-28，见 `.comate/specs/jingyi-xunfei-v2-fixes/`）**：用户复核指出两处必须修正，本文档对应内容已同步：`utc` 格式补 `T` 为 `yyyy-MM-dd'T'HH:mm:ss+0000`（dummy 向量 canonical/签名/URL 同步更新，签名 `XzpqXhhIaSjPRJz30xAxhPBHe5A=`）；删除 `{"ping":true}`/`pingMessage` 业务文本，空闲心跳改为 WebSocket 协议级 ping（`URLSessionWebSocketTask.sendPing`）。
+
 > **真实接口验证前置说明（必须如实告知）**：当前工作环境没有真实讯飞凭证与短英文测试音频，也没有 Xcode/iOS 运行环境，无法在这里完成真实 WebSocket 短音频测试与脱敏 fixture 落盘。本轮先完成 V2 模块、纯逻辑/假 socket 单测与可手动运行的真实冒烟测试入口（环境变量提供凭证，仓库不保存密钥）；真实短英文音频测试与脱敏 fixture 保存需用户在 Mac/真机环境执行或提供本地凭证/音频后完成。**若真实测试中 `lang=en`、`target_lang=cn` 返回额外错误或始终没有 `res_type=trans` 帧，立即停止并报告，不自行切换 V1/DeepSeek 翻译或其他方案。**
 
 ---
@@ -19,10 +21,10 @@
    - `signature = Base64(HMAC-SHA1(key: APISecret, data: 上述签名原文 UTF-8))`；
    - 最终 URL = `endpoint?<签名原文>&signature=<严格编码后的 Base64>`；签名字段名固定 `signature`。
    - 若官方文档的签名原文是未编码原文、或签名字段名/位置不同，需在确认 doc 时指出，避免用错误算法跑真实接口。
-2. **`utc` 格式**：`yyyy-MM-dd HH:mm:ss+0000`（UTC，`Locale(identifier: "en_US_POSIX")`，`TimeZone(secondsFromGMT: 0)`）；`uuid` 使用 `UUID().uuidString`（每次 `connect`/重连重新生成）。若官方示例是 `yyyyMMddHHmmss+0000` 或 `yyyy-MM-dd'T'HH:mm:ss+0000`，请在确认时指出。
+2. **`utc` 格式**：`yyyy-MM-dd'T'HH:mm:ss+0000`（UTC，`Locale(identifier: "en_US_POSIX")`，`TimeZone(secondsFromGMT: 0)`）；`uuid` 使用 `UUID().uuidString`（每次 `connect`/重连重新生成）。初版误写为 `yyyy-MM-dd HH:mm:ss+0000`，已于 2026-12-28 复核修正补 `T`（见 `jingyi-xunfei-v2-fixes`）。
 3. **握手消息结构**：假设为 `{"msg_type":"action","action":"started","extra_func":{"trans":{"code":0}}}`（同时容忍 `msg_type=="started"` 的等价形态，不做 V1 兼容）；`extra_func.trans.code` 缺失或非 0 视为失败并报告。
 4. **ASR / 翻译消息字段**：假设 ASR 为 `data: {seg_id, type, end, text}`，翻译为 `data: {segId, type, end, src, dst}`；`seg_id`/`segId`/`type` 兼容字符串或数字（`"0"`/0、`"1"`/1）；`end` 兼容 Bool/`"true"`/1；ASR 文本优先 `data.text`（缺失时兼容 `data.src`）。若官方字段名不同（例如 ASR 用 `result`/`src`），请确认时指出。
-5. **ping 载荷**：假设文本帧 `{"ping":true}`（集中在 `XunfeiV2WireRequest.pingMessage`）；若官方是 `{"type":"ping"}` 或 WebSocket ping 控制帧，请确认时指出。
+5. **ping 方式**：使用 WebSocket 协议级 ping（`URLSessionWebSocketTask.sendPing`），不发送业务 JSON 文本；初版假设的 `{"ping":true}` 与 `pingMessage` 已于 2026-12-28 复核删除（见 `jingyi-xunfei-v2-fixes`）。
 6. **`audio_encode` 与 `codec` 冲突**：按用户要求先用 `codec=pcm`、`samplerate=16000`，不发送 `audio_encode`，不发送 `trans_strategy`；真实测试结果（服务端是否接受、是否需要 `audio_encode`）记录到 summary 与 README。
 
 ---
@@ -37,7 +39,7 @@
    - 独立 dummy 向量测试（与 Swift 实现独立计算的期望 canonical query / signature / URL），不依赖 V1 的 `XunfeiAuth`；
    - 日志/错误/描述绝不包含 APIKey、APISecret、完整请求查询串或真实 sid。
 2. **V2 协议模型 `XunfeiV2WireModels`**：
-   - 请求控制消息：结束 `{"end":true}`；空闲 ping（常量集中，假设 `{"ping":true}`）；音频帧为二进制 1280 字节 PCM（不 base64、不 JSON 包 JSON）；
+   - 请求控制消息：仅结束 `{"end":true}`；空闲心跳使用 WebSocket 协议级 ping（非业务 JSON）；音频帧为二进制 1280 字节 PCM（不 base64、不 JSON 包 JSON）；
    - 响应解码：`msg_type=action/started` 握手；检查 `extra_func.trans.code == 0`；`res_type=asr/trans` 归一化；`res_type=tts` **直接忽略，不读取 `data.audio`**；
    - 句身份：ASR `data.seg_id` 与翻译 `data.segId` 归一化为同一 `sentenceKey`（如 `seg-<id>`）；`type "0"/0` 为 final，`"1"/1` 为 intermediate；`data.end == true` 且 `dst` 为空是仅完成标记，整帧忽略；不重复/不错误拼接；
    - 不把 V2 JSON 字段塞进 V1 `XunfeiResponseEnvelope`/`XunfeiRequestFrame`；V2 解码后映射到既有归一化 `XunfeiRecognitionFragment`/`XunfeiTranslationFragment` 交给 `XunfeiResultAssembler`（只复用归一化句子状态机，不复用 V1 wire 字段）。
@@ -45,7 +47,7 @@
    - 连接前用 `XunfeiV2Auth` 生成一次性签名 URL（新 uuid/utc）；
    - WebSocket 连接后等待并校验握手（`extra_func.trans.code == 0`），成功后发出 `.state(.listening)`；
    - 握手成功后按 **40ms 节奏**发送 1280 字节二进制 PCM（`AudioChunk.pcm16kLE`），不阻塞音频采集；积压上限约 1.5s，超出丢最旧；
-   - 空闲（连续 5s 未发送音频）发送 ping；恢复发送后重置空闲计时；
+   - 空闲（连续 5s 未发送音频）发送 WebSocket 协议级 ping；恢复发送后重置空闲计时；
    - `finish()` 发送 `{"end":true}`，等待服务端结束/短暂超时后关闭并收尾；`disconnect()` 幂等关闭；切后台由协调器调用 `finish()` 时停止发送并释放 socket；
    - 接收循环处理 asr/trans → `XunfeiResultAssembler` → `.caption` 事件；tts 帧不产生任何事件/不读 audio；完成标记忽略；
    - 传输错误触发 `.reconnecting(attempt:)`，使用**新 uuid/utc 重新签名**重连（退避 0.5s/1s/2s/4s/8s/10s + 抖动，可注入 sleep/clock）；握手 `extra_func.trans.code != 0`、鉴权/业务/协议不可恢复错误 → `.state(.failed(中文提示))`，**不切换其他翻译方案**；
@@ -59,8 +61,8 @@
    - 真实测试执行受当前环境限制（无凭证/无音频/无 Mac），本轮先完成代码与合成 fixture 单测，真实测试与脱敏 fixture 标记「待用户 Mac/凭证环境执行」。
 5. **测试与静态校验**：
    - `XunfeiV2AuthTests`（独立 dummy 向量、参数过滤、默认参数、uuid 新值、utc `+0000`、非法 endpoint、脱敏描述）；
-   - `XunfeiV2WireModelsTests`（握手成功/非 0、asr/trans final/intermediate、seg_id/segId 字符串/数字对齐、end+dst 空忽略、tts 不读 audio、未知/非法帧、ping/end 常量）；
-   - `XunfeiV2TranslationEngineTests`（假 socket：握手、40ms 二进制节奏、空闲 5s ping、finish `{"end":true}`、字幕事件/句身份/不重复、tts 忽略、握手错误失败不降级、传输错误新签名重连、无密钥日志）；
+   - `XunfeiV2WireModelsTests`（握手成功/非 0、asr/trans final/intermediate、seg_id/segId 字符串/数字对齐、end+dst 空忽略、tts 不读 audio、未知/非法帧、仅 `end` 常量）；
+   - `XunfeiV2TranslationEngineTests`（假 socket：握手、40ms 二进制节奏、空闲 5s 协议级 ping、finish `{"end":true}`、字幕事件/句身份/不重复、tts 忽略、握手错误失败不降级、传输错误新签名重连、无密钥日志）；
    - 更新静态校验：允许 `URLSessionWebSocketTask`/`URLSession` 仅在 V2 engine 文件（以及 `LLMClient.swift` 的 HTTP）；保留无声审计（无播放/TTS/录音文件）；继续禁止真实密钥样式；V1 文件保持原样，M2 对 V1 占位注释的检查继续通过；
    - 运行全部静态脚本、提交推送一次、用户手动 Codemagic 新构建确认 `TEST SUCCEEDED`；真机音频继续标待验证。
 
@@ -79,7 +81,7 @@ XunfeiV2Auth.signedURL(config, date, uuid)
 XunfeiV2TranslationEngine
   ├─ XunfeiV2Socket（真实 URLSessionWebSocketTask；测试 FakeXunfeiV2Socket）
   ├─ connect(): open → 等待 msg_type=action/started → extra_func.trans.code==0 → .listening
-  ├─ 发送循环：每 40ms 从队列取 1280B PCM 二进制帧发送；队列上限约 1.5s；空闲 5s 发 ping
+  ├─ 发送循环：每 40ms 从队列取 1280B PCM 二进制帧发送；队列上限约 1.5s；空闲 5s 发 WebSocket 协议级 ping
   ├─ finish(): 发送 {"end":true} → 等待结束/短暂超时 → assembler.finish() → 关闭
   ├─ 接收循环：文本帧 → XunfeiV2WireModels.decode
   │      ├─ action/started（握手/重复）
@@ -152,7 +154,7 @@ enum XunfeiV2Auth {
     static let endpointURLString = "wss://office-api-ast-dx.iflyaisol.com/ast/communicate/si"
     static let signatureParameterName = "signature"
 
-    static func utcString(_ date: Date) -> String        // yyyy-MM-dd HH:mm:ss+0000, en_US_POSIX, UTC
+    static func utcString(_ date: Date) -> String        // yyyy-MM-dd'T'HH:mm:ss+0000, en_US_POSIX, UTC
     static func queryItems(for params: XunfeiV2AuthParams) -> [(name: String, value: String)]
     static func canonicalQuery(for params: XunfeiV2AuthParams) -> String
     static func signature(canonicalQuery: String, apiSecret: String) -> String // Base64(HMAC<Insecure.SHA1>)
@@ -171,7 +173,7 @@ enum XunfeiV2Auth {
 - 过滤空值（`trimmingCharacters(in: .whitespacesAndNewlines).isEmpty`）后，按 key 的 UTF-8 字节 ASCII 升序排序；key/value 均用严格 RFC3986 unreserved 编码（`A-Z a-z 0-9 - . _ ~`，其余 `%XX` 大写）；以 `&` 连接为 `canonicalQuery`。
 - `signature = Base64(HMAC<Insecure.SHA1>.authenticationCode(for: Data(canonicalQuery.utf8), using: SymmetricKey(data: Data(apiSecret.utf8))))`；`import CryptoKit`，明确使用 `Insecure.SHA1`。
 - `signedURL`：校验 endpoint 为 `wss`（拒绝 `http`/空 host/空 path），用 `URLComponents` + `percentEncodedQuery = canonicalQuery + "&signature=" + percentEncode(signature)`，避免 Foundation 对 `+` 等二次处理；返回 URL。
-- `utcString`：`DateFormatter` `locale=en_US_POSIX`、`calendar=gregorian`、`timeZone=UTC`、`dateFormat="yyyy-MM-dd HH:mm:ssZ"`（UTC 下 `Z` 输出 `+0000`）；测试固定日期断言精确字符串。
+- `utcString`：`DateFormatter` `locale=en_US_POSIX`、`calendar=gregorian`、`timeZone=UTC`、`dateFormat="yyyy-MM-dd'T'HH:mm:ssZ"`（UTC 下 `Z` 输出 `+0000`）；测试固定日期断言精确字符串。
 - `uuid` 由 engine 每次 `connect`/重连生成新值；`XunfeiV2AuthParams` 仅接收传入的 uuid/utc，纯函数可测。
 - 脱敏：`redactedURLDescription` 只返回 endpoint（如 `wss://office-api-ast-dx.iflyaisol.com/ast/communicate/si（参数已脱敏）`），不包含 query、apiKey、apiSecret、uuid。
 
@@ -198,7 +200,7 @@ struct XunfeiV2EngineConfiguration: Equatable, Sendable {
 
 enum XunfeiV2WireRequest {
     static let endMessage = "{\"end\":true}"
-    static let pingMessage = "{\"ping\":true}" // 假设载荷，集中待真实 fixture 核对
+    // 空闲心跳使用 WebSocket 协议级 ping（URLSessionWebSocketTask.sendPing），不发送业务 JSON 文本
 }
 
 enum XunfeiV2WireError: Error, Equatable, LocalizedError {
@@ -309,7 +311,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
   - 等待音频队列非空；每发送一帧二进制 `Data` 后 `sleep(configuration.audioInterval)`（默认 40ms）再发送下一帧；若队列空则等待（`AsyncStream`/continuation），不空转；发送成功后更新 lastSendAt；取消/断开时退出。
   - 每帧直接 `sendBinary(pcm16kLE)`（不 base64、不包 JSON），顺序与 chunk 顺序一致。
 - **空闲 ping**：
-  - 独立循环每 `pingInterval`（默认 5s）检查 `now().timeIntervalSince(lastActivityAt) >= pingInterval` 且仍 listening，则 `sendText(XunfeiV2WireRequest.pingMessage)`；发送音频或 ping 更新 `lastActivityAt`；测试注入 `now/sleep` 驱动。
+  - 独立循环每 `pingInterval`（默认 5s）检查 `now().timeIntervalSince(lastActivityAt) >= pingInterval` 且仍 listening，则 `socket.sendPing()` 发送 WebSocket 协议级 ping（非业务 JSON）；发送音频或 ping 更新 `lastActivityAt`；测试注入 `now/sleep` 驱动。
 - **finish / disconnect**：
   - `finish()`：若已连接且未结束，发送 `XunfeiV2WireRequest.endMessage`（`{"end":true}`），等待服务端结束/短暂超时（可注入，默认约 1s；收到结束/关闭或超时后），调用 `assembler.finish()` 发出剩余 final，取消发送/接收/ping 任务并关闭 socket，emit `.state(.idle)`；幂等。
   - `disconnect()`：取消所有任务并关闭 socket（若仍连接可先尝试发送 end，不等待），emit `.state(.idle)`；幂等；deinit 取消任务并 finish continuation。
@@ -325,7 +327,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
 - **错误映射**：
   - `XunfeiV2EngineError`：`invalidConfiguration`、`invalidEndpoint`、`handshakeFailed`、`transNotAvailable(code: Int?)`、`serverError(code: String?)`、`invalidMessage`、`transport`、`cancelled`；`userMessage` 中文简短（如 `同声传译服务不可用（code 12345）` 只含 code，不含原始 message/sid/密钥）；不把完整 URL/query/apiKey/apiSecret 写入任何错误或日志。
 - **真实 socket**：
-  - `URLSessionXunfeiV2Socket` 使用 `URLSession(configuration: .ephemeral)` + `webSocketTask(with: url)`，`resume()`；`receive()` 使用 `try await task.receive()` 映射 `.string`/`.data`；`sendText` 使用 `.string`，`sendBinary` 使用 `.data`；`cancel()` 调用 `cancel(with: .goingAway, reason: nil)`；不使用自定义 TLS 绕过；`URLSession` 仅此文件出现。
+  - `URLSessionXunfeiV2Socket` 使用 `URLSession(configuration: .ephemeral)` + `webSocketTask(with: url)`，`resume()`；`receive()` 使用 `try await task.receive()` 映射 `.string`/`.data`；`sendText` 使用 `.string`，`sendBinary` 使用 `.data`；`sendPing()` 用 `task.sendPing { error in ... }` + `withCheckedThrowingContinuation` 包装；`cancel()` 调用 `cancel(with: .goingAway, reason: nil)`；不使用自定义 TLS 绕过；`URLSession` 仅此文件出现。
 
 ### 3.4 真实冒烟测试与脱敏 fixture
 
@@ -343,11 +345,11 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
 | 文件 | 类型 | 内容 |
 |---|---|---|
 | `JingYi/Engines/XunfeiV2/XunfeiV2Auth.swift` | 新增 | V2 endpoint、参数模型、过滤/ASCII 排序/严格编码/HMAC-SHA1(Insecure.SHA1)/Base64、signedURL、utc/uuid、脱敏描述、独立 dummy 向量测试目标 |
-| `JingYi/Engines/XunfeiV2/XunfeiV2WireModels.swift` | 新增 | 配置、`end`/`ping` 控制消息、响应解码、握手 `extra_func.trans.code`、ASR/trans 归一化、`seg_id`/`segId` → sentenceKey、final/intermediate、end+dst 空忽略、tts 忽略且不读 audio |
-| `JingYi/Engines/XunfeiV2/XunfeiV2TranslationEngine.swift` | 新增 | `XunfeiV2Socket` 协议、`URLSessionXunfeiV2Socket`、`XunfeiV2TranslationEngine: SpeechTranslationEngine`（握手、40ms 发送、5s ping、`{"end":true}`、接收/assembler、重连、错误映射、可注入依赖） |
+| `JingYi/Engines/XunfeiV2/XunfeiV2WireModels.swift` | 新增 | 配置、仅 `end` 控制消息、响应解码、握手 `extra_func.trans.code`、ASR/trans 归一化、`seg_id`/`segId` → sentenceKey、final/intermediate、end+dst 空忽略、tts 忽略且不读 audio |
+| `JingYi/Engines/XunfeiV2/XunfeiV2TranslationEngine.swift` | 新增 | `XunfeiV2Socket` 协议、`URLSessionXunfeiV2Socket`（含 `sendPing()` 协议级 ping）、`XunfeiV2TranslationEngine: SpeechTranslationEngine`（握手、40ms 发送、5s 协议级 ping、`{"end":true}`、接收/assembler、重连、错误映射、可注入依赖） |
 | `JingYiTests/XunfeiV2AuthTests.swift` | 新增 | 独立 dummy 向量、参数默认/过滤/排序/编码/签名、utc/uuid、非法 endpoint、脱敏 |
-| `JingYiTests/XunfeiV2WireModelsTests.swift` | 新增 | 握手/错误 code、ASR/trans 字符串/数字 type、seg 对齐、end+dst 空、tts 不读 audio、非法/未知帧、ping/end 常量 |
-| `JingYiTests/XunfeiV2TranslationEngineTests.swift` | 新增 | 假 socket 驱动握手、40ms 节奏、空闲 ping、finish end、字幕事件、tts 忽略、握手错误不降级、传输错误重连新签名、日志脱敏 |
+| `JingYiTests/XunfeiV2WireModelsTests.swift` | 新增 | 握手/错误 code、ASR/trans 字符串/数字 type、seg 对齐、end+dst 空、tts 不读 audio、非法/未知帧、仅 `end` 常量 |
+| `JingYiTests/XunfeiV2TranslationEngineTests.swift` | 新增 | 假 socket 驱动握手、40ms 节奏、空闲协议级 ping、finish end、字幕事件、tts 忽略、握手错误不降级、传输错误重连新签名、日志脱敏 |
 | `JingYiTests/XunfeiV2LiveSmokeTests.swift` | 新增（gated） | 环境变量提供凭证/短英文 PCM 时运行真实冒烟；默认 `XCTSkip`；不写密钥/完整 query |
 | `JingYiTests/Helpers/XunfeiV2TestDoubles.swift` | 新增 | `FakeXunfeiV2Socket`、可控时钟/睡眠、消息队列、断言辅助 |
 | `JingYiTests/Fixtures/XunfeiV2SyntheticFixtures.swift` | 新增 | SYNTHETIC 握手/asr/trans/tts/完成标记/错误 fixture（非真实响应） |
@@ -374,7 +376,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
 | `type` 为 `"0"`/0 vs `"1"`/1；`seg_id`/`segId` 数字/字符串 | 统一归一化；final 才标记 `isFinal`；seg 缺失/为空不生成 fallback key（忽略并诊断，避免错配） |
 | 同一句中间帧/最终帧重复、迟到、乱序 | 复用 `XunfeiResultAssembler` 的 closedKeys/draining/快照合并规则；不按文本相同抑制不同句 final |
 | 音频队列积压 | 上限约 1.5s（38 块），超限丢最旧，不累积延迟；重连期间丢弃旧队列不重放 |
-| 空闲 5s | 发送 ping 文本；发送音频/收到活动重置；取消/结束停止 |
+| 空闲 5s | 发送 WebSocket 协议级 ping；发送音频/收到活动重置；取消/结束停止 |
 | `finish()` 时服务端不结束 | 发送 `{"end":true}` 后最多等待约 1s，随后取消任务/关闭 socket，`assembler.finish()` 发出剩余 final；幂等 |
 | 传输错误/断开 | `.reconnecting(attempt:)` + 退避 + 新 uuid/utc 重新签名；握手业务错误/鉴权错误直接 `.failed` |
 | 日志/错误 | 不含 apiKey/apiSecret、完整 query、uuid（可选脱敏）、原始响应 message/sid；只保留 code 与中文简述 |
@@ -400,13 +402,13 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
   - `testCompletionMarkerEndTrueWithEmptyDstIsIgnored`；
   - `testTTSFrameIsIgnoredWithoutReadingAudio`（fixture 的 `data.audio` 故意为非法/大对象也不报错）；
   - `testInvalidJSONAndMissingSegIDIgnoredOrThrow`；
-  - `testControlMessagesEndAndPing`（`{"end":true}`、`{"ping":true}` 常量）；
+  - `testControlMessageEndOnly`（仅 `{"end":true}` 常量，wire 不含 `pingMessage`）；
   - `testFlexibleTypeEndParsing`（`"0"`/0、`"1"`/1、true/`"true"`/1）。
 - **`XunfeiV2TranslationEngineTests`**（`FakeXunfeiV2Socket` + 注入 sleep/now/uuid）：
   - `testConnectHandshakeTransCodeZeroEmitsListening`；
   - `testConnectTransCodeNonZeroFailsWithoutFallback`（断言 `.failed` 中文提示、无其他引擎/请求）；
   - `testSendsBinaryPCMAt40msCadence`（推入多块，断言顺序、1280B、发送间隔 40ms 记录）；
-  - `testIdlePingEveryFiveSeconds`（空闲时钟推进 5s 发 ping；发送音频后重置）；
+  - `testIdlePingEveryFiveSeconds`（空闲时钟推进 5s 发协议级 ping；发送音频后重置）；
   - `testFinishSendsEndMessageAndCloses`（`{"end":true}`、幂等、`.idle`、assembler 收尾）；
   - `testASRAndTransFramesEmitCaptionsWithMatchingSegIdentity`（中间→最终、中文/英文同句、不重复 final）；
   - `testTTSFramesProduceNoCaptionOrEvents`；
@@ -424,7 +426,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
   - 必需文件存在；Swift 结构扫描；import 白名单（新增 `CryptoKit` 已有；无第三方）；
   - 独立 V2 断言：endpoint、参数键名、过滤/排序/严格编码/HMAC-SHA1(Insecure.SHA1)/Base64、utc `+0000`、uuid 新值、脱敏描述；
   - Wire 断言：`{"end":true}`、ping 常量、`msg_type/action/started`、`extra_func.trans.code`、`res_type=asr/trans/tts`、tts 不读 `audio`、`seg_id`/`segId`、type 0/1、end+dst 空忽略；
-  - Engine 断言：40ms 发送、5s ping、finish end、socket 协议/真实 `URLSessionWebSocketTask`、重连新签名、错误脱敏；
+  - Engine 断言：40ms 发送、5s 协议级 ping（`URLSessionWebSocketTask.sendPing` 包装）、finish end、socket 协议/真实 `URLSessionWebSocketTask`、重连新签名、错误脱敏；
   - 审计：`URLSessionWebSocketTask`/`URLSession` 仅 V2 engine 与 `LLMClient.swift`；V1 文件字段未被改动；无声审计（无播放/TTS/录音文件）；无真实密钥样式；
   - 测试方法存在与总数下限；SYNTHETIC fixture 标注；真实脱敏 fixture 状态（待验证时不伪造）。
 - 更新既有静态脚本：URLSession/WebSocket 白名单与说明；保持 M2 V1 占位检查、M1 rework 等全部通过。
@@ -435,7 +437,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
 ## 8. 预期结果
 
 1. V2 模块独立实现并通过全部静态校验；V1 占位文件与测试不变；既有 7 个静态脚本适配后全部通过。
-2. 独立 dummy 向量测试验证参数排序、严格编码、HMAC-SHA1(Insecure.SHA1) 与 Base64；假 socket 单测验证握手、40ms 发送、5s ping、`{"end":true}`、句身份对齐、tts 忽略、完成标记忽略、重连与错误脱敏。
+2. 独立 dummy 向量测试验证参数排序、严格编码、HMAC-SHA1(Insecure.SHA1) 与 Base64；假 socket 单测验证握手、40ms 发送、5s 协议级 ping、`{"end":true}`、句身份对齐、tts 忽略、完成标记忽略、重连与错误脱敏。
 3. 提交并推送一次到 `main`，用户手动 Codemagic 新构建确认 `TEST SUCCEEDED`（含本轮新增测试）；真机音频与真实接口保持「待验证」。
 4. **真实短英文音频测试与脱敏 fixture**：因当前环境无真实凭证/音频/Mac，本轮不能实际执行；提供 gated 冒烟测试入口与操作说明，等待用户在 Mac/凭证环境运行后保存脱敏 fixture 并回报；若 `lang=en`/`target_lang=cn` 返回额外错误或始终无 `trans` 帧，立即报告并停止，不自行改用其他方案。
 5. 不开始 M5；不把真实接口/真机标为通过；真实 key 不进入代码、测试、日志或仓库。

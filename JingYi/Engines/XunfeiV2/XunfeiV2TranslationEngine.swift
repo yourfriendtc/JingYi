@@ -10,6 +10,7 @@ protocol XunfeiV2Socket: AnyObject {
     func connect(url: URL) async throws
     func sendText(_ text: String) async throws
     func sendBinary(_ data: Data) async throws
+    func sendPing() async throws
     func receive() async throws -> XunfeiV2SocketMessage
     func cancel() async
 }
@@ -39,6 +40,19 @@ final class URLSessionXunfeiV2Socket: XunfeiV2Socket {
 
     func sendBinary(_ data: Data) async throws {
         try await task.send(.data(data))
+    }
+
+    /// WebSocket 协议级 ping（`URLSessionWebSocketTask.sendPing`），非业务 JSON 文本。
+    func sendPing() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            task.sendPing { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
     }
 
     func receive() async throws -> XunfeiV2SocketMessage {
@@ -111,7 +125,7 @@ enum XunfeiV2EngineError: Error, Equatable, LocalizedError {
 ///
 /// - 握手：`msg_type=action` / `action=started` 且 `extra_func.trans.code == 0`；
 /// - 发送：握手成功后按 `audioInterval`（默认 40ms）发送 1280 字节二进制 PCM；
-/// - 空闲：`pingInterval`（默认 5s）无发送时发 ping 文本；
+/// - 空闲：`pingInterval`（默认 5s）无发送时发 WebSocket 协议级 ping（非业务 JSON）；
 /// - 结束：`finish()` 发送 `{"end":true}`，短暂等待后关闭并收尾；
 /// - 接收：asr/trans 映射到 `XunfeiResultAssembler` 发出字幕；tts 与完成标记忽略；
 /// - 传输错误：使用新 uuid/utc 重新签名重连；握手/协议不可恢复错误直接 `.failed`，不降级其他方案。
@@ -414,7 +428,7 @@ final class XunfeiV2TranslationEngine: SpeechTranslationEngine {
             let idle = now().timeIntervalSince(lastActivity())
             if idle >= configuration.pingInterval {
                 do {
-                    try await socket.sendText(XunfeiV2WireRequest.pingMessage)
+                    try await socket.sendPing()
                     updateLastActivity()
                 } catch {
                     if Task.isCancelled { return }

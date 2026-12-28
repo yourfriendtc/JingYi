@@ -62,10 +62,9 @@ struct XunfeiV2EngineConfiguration: Equatable, Sendable {
     }
 }
 
-/// V2 控制文本消息常量（ping 载荷为假设值，集中在真实 fixture 核对时修改）。
+/// V2 控制文本消息常量（仅结束消息；空闲心跳使用 WebSocket 协议级 ping）。
 enum XunfeiV2WireRequest {
     static let endMessage = "{\"end\":true}"
-    static let pingMessage = "{\"ping\":true}"
 }
 
 enum XunfeiV2WireError: Error, Equatable, LocalizedError {

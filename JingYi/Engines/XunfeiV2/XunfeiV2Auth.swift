@@ -102,13 +102,13 @@ enum XunfeiV2Auth {
     static let endpointURLString = "wss://office-api-ast-dx.iflyaisol.com/ast/communicate/si"
     static let signatureParameterName = "signature"
 
-    /// UTC 时间格式：`yyyy-MM-dd HH:mm:ss+0000`（en_US_POSIX、UTC）。
+    /// UTC 时间格式：`yyyy-MM-dd'T'HH:mm:ss+0000`（en_US_POSIX、UTC）。
     static func utcString(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ssZ"
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
         return formatter.string(from: date)
     }
 

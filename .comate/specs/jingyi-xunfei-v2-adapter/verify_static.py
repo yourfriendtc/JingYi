@@ -283,7 +283,7 @@ check(
         "static func utcString(_ date: Date) -> String",
         'formatter.locale = Locale(identifier: "en_US_POSIX")',
         "formatter.timeZone = TimeZone(secondsFromGMT: 0)",
-        'formatter.dateFormat = "yyyy-MM-dd HH:mm:ssZ"',
+        'formatter.dateFormat = "yyyy-MM-dd\'T\'HH:mm:ssZ"',
         'scheme == "wss"',
         "static func redactedURLDescription",
         "（参数已脱敏）",
@@ -303,17 +303,17 @@ check(
         "testSignedURLUsesDistinctUUIDAndUTCValues",
         "testInvalidEndpointAndSchemeRejected",
         "testRedactedDescriptionHidesKeysAndQuery",
-        "accessKeyId=test-access-key-id&appId=test-app-id&codec=pcm&lang=en&samplerate=16000&target_lang=cn&trans_type=normal&use_tts=false&utc=2026-01-02%2003%3A04%3A05%2B0000&uuid=00000000-0000-0000-0000-000000000000",
-        "iK18rWk20a/0SePd9hfg0af4nAk=",
-        "iK18rWk20a%2F0SePd9hfg0af4nAk%3D",
-        'XCTAssertEqual(XunfeiV2Auth.utcString(fixedDate()), "2026-01-02 03:04:05+0000")',
+        "accessKeyId=test-access-key-id&appId=test-app-id&codec=pcm&lang=en&samplerate=16000&target_lang=cn&trans_type=normal&use_tts=false&utc=2026-01-02T03%3A04%3A05%2B0000&uuid=00000000-0000-0000-0000-000000000000",
+        "XzpqXhhIaSjPRJz30xAxhPBHe5A=",
+        "XzpqXhhIaSjPRJz30xAxhPBHe5A%3D",
+        'XCTAssertEqual(XunfeiV2Auth.utcString(fixedDate()), "2026-01-02T03:04:05+0000")',
     )),
 )
 
 # ---------------------------------------------------------------- 5. wire model assertions
 wire_file = read(ROOT / "JingYi/Engines/XunfeiV2/XunfeiV2WireModels.swift")
 check(
-    "XunfeiV2WireModels: config defaults, end/ping constants, no V1 wire reuse",
+    "XunfeiV2WireModels: config defaults, end constant only, no V1 wire reuse",
     all(token in wire_file for token in (
         "struct XunfeiV2EngineConfiguration: Equatable, Sendable",
         "var audioInterval: TimeInterval",
@@ -322,7 +322,6 @@ check(
         "var redactedDescription: String",
         "enum XunfeiV2WireRequest",
         'static let endMessage = "{\\"end\\":true}"',
-        'static let pingMessage = "{\\"ping\\":true}"',
         "enum XunfeiV2DecodedMessage: Equatable, Sendable",
         "case actionStarted(transCode: Int?)",
         "case asr(XunfeiV2ASRFragment)",
@@ -330,6 +329,7 @@ check(
         "case ttsIgnored",
         "case completionMarkerIgnored",
     ))
+    and "pingMessage" not in wire_file
     and "XunfeiResponseEnvelope" not in wire_file
     and "XunfeiRequestFrame" not in wire_file
     and "XunfeiResponsePayload" not in wire_file,
@@ -391,7 +391,7 @@ check(
         "testCompletionMarkerEndTrueWithEmptyDstIsIgnored",
         "testTTSFrameIsIgnoredWithoutReadingAudio",
         "testInvalidJSONAndMissingSegIDIgnoredOrThrow",
-        "testControlMessagesEndAndPing",
+        "testControlMessageEndOnly",
         "testFlexibleTypeEndParsing",
         "testEngineConfigurationDefaultsAndRedactedDescription",
     ))
@@ -417,6 +417,7 @@ check(
     "XunfeiV2TranslationEngine: socket abstraction + real URLSessionWebSocketTask implementation",
     all(token in engine_file for token in (
         "protocol XunfeiV2Socket: AnyObject",
+        "func sendPing() async throws",
         "enum XunfeiV2SocketMessage",
         "final class URLSessionXunfeiV2Socket: XunfeiV2Socket",
         "URLSessionWebSocketTask",
@@ -424,6 +425,8 @@ check(
         "task.resume()",
         "try await task.send(.string(text))",
         "try await task.send(.data(data))",
+        "task.sendPing { error in",
+        "withCheckedThrowingContinuation",
         "try await task.receive()",
         "task.cancel(with: .goingAway, reason: nil)",
         "final class XunfeiV2TranslationEngine: SpeechTranslationEngine",
@@ -447,11 +450,12 @@ check(
         "maxQueuedAudioChunks",
         "await pingSleep(configuration.pingInterval)",
         "idle >= configuration.pingInterval",
-        "try await socket.sendText(XunfeiV2WireRequest.pingMessage)",
+        "try await socket.sendPing()",
         "try? await socket.sendText(XunfeiV2WireRequest.endMessage)",
         "finishTimeout",
         "XunfeiV2WireRequest.endMessage",
-    )),
+    ))
+    and "pingMessage" not in engine_file,
 )
 check(
     "XunfeiV2TranslationEngine: assembler mapping, tts/completion ignored, reconnect with new signed URL, no fallback",
@@ -504,7 +508,7 @@ check(
         "testErrorsAndDiagnosticsNeverContainSecretsOrFullQuery",
         "FakeXunfeiV2SocketFactory",
         "ManualXunfeiV2Sleeper",
-        "XunfeiV2WireRequest.pingMessage",
+        "socket.pingCount",
         "XunfeiV2WireRequest.endMessage",
         "reconnecting(attempt: 1)",
         "uuid=uuid-first",
@@ -512,6 +516,9 @@ check(
     ))
     and all(token in doubles for token in (
         "final class FakeXunfeiV2Socket: XunfeiV2Socket",
+        "func sendPing() async throws",
+        "var pingCount: Int",
+        "_pingCount += 1",
         "final class FakeXunfeiV2SocketFactory",
         "final class ManualXunfeiV2Sleeper",
         "final class RecordingXunfeiV2Sleeper",

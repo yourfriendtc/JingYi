@@ -27,3 +27,13 @@
 - 修复：`saveLLMConfiguration()` 改为 `catch let error as LLMConfigurationError` 后调用 `mapConfigurationError`，其他错误映射为 `LLMClientError.configuration("AI 服务地址格式无效")`。
 - 同时清理日志中的新代码 Swift 6 警告：`ConnectionTesting.swift` 移除 `@MainActor` 类上的静态默认值引用（默认参数改为字面量/内联 sleep 闭包）；`RuntimeExitGestureView.Coordinator.handle` 标注 `@MainActor`；`XunfeiV2TranslationEngine` 默认 `now` 改为 `{ Date() }`。既有 `NSLock` async 警告暂未重构（非本轮编译失败原因）。
 - 静态校验重新运行 9 个脚本全部通过（461 测试方法、108 Swift 文件）；需用户重新在 Codemagic 触发 `Xunfei V2 Live Smoke` 并回传日志。
+
+## 第二次 Codemagic 构建（2026-12-28，用户回传日志）
+
+- 编译已通过（上一轮 `AppModel.swift:509` 错误已修复），`XunfeiV2LiveSmokeTests` 实际运行，但测试失败（`Test case 'XunfeiV2LiveSmokeTests.testLiveShortEnglishAudioReceivesASRAndTransFrames()' failed on 'Clone 1 ...' (17.985 seconds)`，`** TEST FAILED **`，退出码 65）。
+- 日志同时显示 `Clone 2 of iPad Pro 11-inch (M4)` 启动 `com.jingyi.ipad` 被 `SBMainWorkspace` 拒绝（`FBProcessExit Code=64` / `RequestDenied`），疑似 Xcode 默认并行测试 clone 启动问题；且粘贴日志未包含 XCTest 失败断言/测试 stdout，因此尚不能判断是握手错误码（35020/35032/35002）还是无 trans 帧。
+- 修复/增强：
+  - `codemagic.yaml` live smoke 的 `xcodebuild` 增加 `-parallel-testing-enabled NO`，避免并行 clone 启动失败；
+  - `codemagic.yaml` 在测试后从 xcresult 提取仅含测试名/结果/脱敏 `failureText` 的摘要到 `ci-logs/xunfei-v2-live-smoke-summary.log`，并导出 XCTest 附件中的 `XUNFEI_V2_LIVE_SMOKE` 脱敏诊断到 `ci-logs/xunfei-v2-live-smoke-diagnostics.log`（均作为 artifact，不 dump 原始 xcresult/环境变量）；
+  - `XunfeiV2LiveSmokeTests.logDiagnostic` 同时 `print` 并添加 `XCTAttachment`（`keepAlways`），确保成功/失败的握手状态与 ASR/trans 帧计数可从 xcresult 取得。
+- 待用户重新触发 Codemagic `Xunfei V2 Live Smoke` 并回传新日志；若出现 35020/35032/35002 或没有 trans 帧，停止并报告，不切换方案。

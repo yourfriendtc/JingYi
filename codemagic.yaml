@@ -115,9 +115,36 @@ workflows:
             -destination "platform=iOS Simulator,id=$UDID" \
             -derivedDataPath DerivedData \
             -resultBundlePath XunfeiV2LiveSmokeResults.xcresult \
+            -parallel-testing-enabled NO \
             -only-testing:JingYiTests/XunfeiV2LiveSmokeTests \
             test 2>&1 | tee ci-logs/xunfei-v2-live-smoke.log
           status=$?
+          if [ -d XunfeiV2LiveSmokeResults.xcresult ]; then
+            rm -rf xcresult-attachments
+            xcrun xcresulttool get test-results summary --path XunfeiV2LiveSmokeResults.xcresult > /tmp/xunfei-xcresult-summary.json 2>/dev/null || true
+            python3 - <<'PY'
+          import json
+          import pathlib
+          source = pathlib.Path('/tmp/xunfei-xcresult-summary.json')
+          lines = []
+          if source.exists() and source.stat().st_size:
+              try:
+                  data = json.loads(source.read_text(encoding='utf-8'))
+                  keep = {key: data.get(key) for key in ('result', 'totalTestCount', 'passedTests', 'failedTests', 'skippedTests') if key in data}
+                  lines.append('XCRESULT_SUMMARY ' + json.dumps(keep, ensure_ascii=False))
+                  for failure in data.get('testFailures') or []:
+                      keep_failure = {key: failure.get(key) for key in ('testName', 'targetName', 'failureText', 'lineNumber') if key in failure}
+                      lines.append('XCRESULT_FAILURE ' + json.dumps(keep_failure, ensure_ascii=False))
+              except Exception as exc:
+                  lines.append('XCRESULT_SUMMARY_UNAVAILABLE ' + type(exc).__name__)
+          pathlib.Path('ci-logs/xunfei-v2-live-smoke-summary.log').write_text('\n'.join(lines) + ('\n' if lines else ''), encoding='utf-8')
+          print('\n'.join(lines))
+          PY
+            xcrun xcresulttool export attachments --path XunfeiV2LiveSmokeResults.xcresult --output-path xcresult-attachments >/dev/null 2>&1 || true
+            if [ -d xcresult-attachments ]; then
+              grep -R -a -h "XUNFEI_V2_LIVE_SMOKE" xcresult-attachments 2>/dev/null | tee ci-logs/xunfei-v2-live-smoke-diagnostics.log || true
+            fi
+          fi
           if [ "$status" -eq 0 ] && grep -q "testLiveShortEnglishAudioReceivesASRAndTransFrames.*skipped" ci-logs/xunfei-v2-live-smoke.log; then
             echo "Live smoke test was skipped; xunfei_live variables were not delivered to the test runner"
             exit 1
@@ -125,4 +152,6 @@ workflows:
           exit $status
     artifacts:
       - ci-logs/xunfei-v2-live-smoke.log
+      - ci-logs/xunfei-v2-live-smoke-summary.log
+      - ci-logs/xunfei-v2-live-smoke-diagnostics.log
       - XunfeiV2LiveSmokeResults.xcresult

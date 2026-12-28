@@ -151,6 +151,11 @@ final class XunfeiV2LiveSmokeTests: XCTestCase {
     }
 
     private func logDiagnostic(_ message: String) {
-        print("XUNFEI_V2_LIVE_SMOKE \(message)")
+        let line = "XUNFEI_V2_LIVE_SMOKE \(message)"
+        print(line)
+        let attachment = XCTAttachment(string: line)
+        attachment.name = "xunfei-live-smoke-diagnostics"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

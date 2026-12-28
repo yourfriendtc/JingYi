@@ -82,15 +82,28 @@ enum AudioCaptureError: Error, Equatable, LocalizedError {
 /// 第一段音频采集：只从麦克风输入，转 16 kHz PCM16 mono，应用输入增益后按 40ms/1280 字节输出。
 /// 绝不创建播放器/TTS/输出节点，绝不写音频文件。
 final class AudioCaptureService: AudioInputGainControlling {
-    let chunks: AsyncStream<AudioChunk>
-    let events: AsyncStream<AudioCaptureEvent>
     let configuration: AudioCaptureConfiguration
 
-    private let chunkContinuation: AsyncStream<AudioChunk>.Continuation
-    private let eventContinuation: AsyncStream<AudioCaptureEvent>.Continuation
+    private let streamLock = NSLock()
+    private var _chunks: AsyncStream<AudioChunk>
+    private var _events: AsyncStream<AudioCaptureEvent>
+    private var _chunkContinuation: AsyncStream<AudioChunk>.Continuation
+    private var _eventContinuation: AsyncStream<AudioCaptureEvent>.Continuation
     private let processingQueue = DispatchQueue(label: "com.jingyi.audio.capture.processing", qos: .userInitiated)
     private let stateLock = NSLock()
     private let gainLock = NSLock()
+
+    var chunks: AsyncStream<AudioChunk> {
+        streamLock.lock()
+        defer { streamLock.unlock() }
+        return _chunks
+    }
+
+    var events: AsyncStream<AudioCaptureEvent> {
+        streamLock.lock()
+        defer { streamLock.unlock() }
+        return _events
+    }
 
     private var _state: AudioCaptureState = .idle
     private var wantsRunning = false
@@ -131,10 +144,10 @@ final class AudioCaptureService: AudioInputGainControlling {
         let (eventStream, eventCont) = AsyncStream<AudioCaptureEvent>.makeStream(
             bufferingPolicy: .bufferingNewest(64)
         )
-        self.chunks = chunkStream
-        self.chunkContinuation = chunkCont
-        self.events = eventStream
-        self.eventContinuation = eventCont
+        self._chunks = chunkStream
+        self._chunkContinuation = chunkCont
+        self._events = eventStream
+        self._eventContinuation = eventCont
     }
 
     deinit {
@@ -143,8 +156,8 @@ final class AudioCaptureService: AudioInputGainControlling {
             input.removeTap(onBus: 0)
         }
         engine?.stop()
-        chunkContinuation.finish()
-        eventContinuation.finish()
+        currentChunkContinuation().finish()
+        currentEventContinuation().finish()
     }
 
     // MARK: - Public control
@@ -153,6 +166,9 @@ final class AudioCaptureService: AudioInputGainControlling {
     func start() throws {
         guard MicrophonePermission.currentStatus() == .granted else {
             throw AudioCaptureError.permissionDenied
+        }
+        if state == .idle {
+            refreshStreamsForNewStart()
         }
         try startCaptureInternal()
     }
@@ -189,6 +205,38 @@ final class AudioCaptureService: AudioInputGainControlling {
 
     // MARK: - Start / restart internals
 
+    /// 彻底停止后再次 start 时换新 AsyncStream，避免已取消任务的旧迭代器终止流。
+    private func refreshStreamsForNewStart() {
+        let (chunkStream, chunkCont) = AsyncStream<AudioChunk>.makeStream(
+            bufferingPolicy: .bufferingNewest(max(1, configuration.maxBufferedChunks))
+        )
+        let (eventStream, eventCont) = AsyncStream<AudioCaptureEvent>.makeStream(
+            bufferingPolicy: .bufferingNewest(64)
+        )
+        streamLock.lock()
+        let oldChunk = _chunkContinuation
+        let oldEvent = _eventContinuation
+        _chunks = chunkStream
+        _chunkContinuation = chunkCont
+        _events = eventStream
+        _eventContinuation = eventCont
+        streamLock.unlock()
+        oldChunk.finish()
+        oldEvent.finish()
+    }
+
+    private func currentChunkContinuation() -> AsyncStream<AudioChunk>.Continuation {
+        streamLock.lock()
+        defer { streamLock.unlock() }
+        return _chunkContinuation
+    }
+
+    private func currentEventContinuation() -> AsyncStream<AudioCaptureEvent>.Continuation {
+        streamLock.lock()
+        defer { streamLock.unlock() }
+        return _eventContinuation
+    }
+
     private func startCaptureInternal() throws {
         stateLock.lock()
         if _state == .running {
@@ -224,7 +272,7 @@ final class AudioCaptureService: AudioInputGainControlling {
         do {
             try configureSession()
             try startEngine()
-            eventContinuation.yield(event)
+            currentEventContinuation().yield(event)
             publish(.running)
         } catch {
             deactivateSession()
@@ -292,7 +340,7 @@ final class AudioCaptureService: AudioInputGainControlling {
                 let produced = pipeline.convert(copied, capturedAt: capturedAt)
                 guard !produced.isEmpty else { return }
                 for chunk in produced where self.currentGeneration() == captureGeneration {
-                    self.chunkContinuation.yield(chunk)
+                    self.currentChunkContinuation().yield(chunk)
                 }
             }
         }
@@ -336,7 +384,7 @@ final class AudioCaptureService: AudioInputGainControlling {
         stateLock.lock()
         _state = newState
         stateLock.unlock()
-        eventContinuation.yield(.state(newState))
+        currentEventContinuation().yield(.state(newState))
     }
 
     // MARK: - Audio buffer copy
@@ -406,7 +454,7 @@ final class AudioCaptureService: AudioInputGainControlling {
             stateLock.unlock()
             guard shouldHandle else { return }
             teardownEngine()
-            eventContinuation.yield(.interrupted)
+            currentEventContinuation().yield(.interrupted)
             publish(.interrupted)
 
         case .ended:
@@ -418,7 +466,7 @@ final class AudioCaptureService: AudioInputGainControlling {
             do {
                 try configureSession()
                 try startEngine()
-                eventContinuation.yield(.resumed)
+                currentEventContinuation().yield(.resumed)
                 publish(.running)
             } catch {
                 deactivateSession()

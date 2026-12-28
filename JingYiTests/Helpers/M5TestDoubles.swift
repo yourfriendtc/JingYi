@@ -99,10 +99,13 @@ final class FakeKeychainBackend: KeychainBackend {
 }
 
 final class FakeAudioChunkSource: AudioChunkSource, AudioInputGainControlling {
-    let chunks: AsyncStream<AudioChunk>
-    let events: AsyncStream<AudioCaptureEvent>
-    private let chunkContinuation: AsyncStream<AudioChunk>.Continuation
-    private let eventContinuation: AsyncStream<AudioCaptureEvent>.Continuation
+    private var chunksStream: AsyncStream<AudioChunk>
+    private var eventsStream: AsyncStream<AudioCaptureEvent>
+    private var chunkContinuation: AsyncStream<AudioChunk>.Continuation
+    private var eventContinuation: AsyncStream<AudioCaptureEvent>.Continuation
+
+    var chunks: AsyncStream<AudioChunk> { chunksStream }
+    var events: AsyncStream<AudioCaptureEvent> { eventsStream }
 
     private(set) var startCount = 0
     private(set) var stopCount = 0
@@ -115,9 +118,9 @@ final class FakeAudioChunkSource: AudioChunkSource, AudioInputGainControlling {
     init() {
         let (chunkStream, chunkCont) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .unbounded)
         let (eventStream, eventCont) = AsyncStream<AudioCaptureEvent>.makeStream(bufferingPolicy: .unbounded)
-        self.chunks = chunkStream
-        self.events = eventStream
+        self.chunksStream = chunkStream
         self.chunkContinuation = chunkCont
+        self.eventsStream = eventStream
         self.eventContinuation = eventCont
     }
 
@@ -126,6 +129,14 @@ final class FakeAudioChunkSource: AudioChunkSource, AudioInputGainControlling {
         if let startError {
             throw startError
         }
+        let (chunkStream, chunkCont) = AsyncStream<AudioChunk>.makeStream(bufferingPolicy: .unbounded)
+        let (eventStream, eventCont) = AsyncStream<AudioCaptureEvent>.makeStream(bufferingPolicy: .unbounded)
+        chunkContinuation.finish()
+        eventContinuation.finish()
+        chunksStream = chunkStream
+        chunkContinuation = chunkCont
+        eventsStream = eventStream
+        eventContinuation = eventCont
     }
 
     func stop() {

@@ -182,7 +182,15 @@ Rules for the content:
         let separatorCount = candidateSeparator.count
 
         for hit in selected {
-            let candidate = renderCandidate(hit)
+            let candidate: RenderedCandidate
+            if let renderedText = hit.renderedText {
+                candidate = RenderedCandidate(
+                    text: renderedText,
+                    substantiveRanges: renderedText.isEmpty ? [Range<Int>]() : [0..<renderedText.count]
+                )
+            } else {
+                candidate = renderCandidate(hit)
+            }
             var block = candidate.text
             if block.count > maxCandidateChars {
                 block = truncateWithMarker(block, limit: maxCandidateChars)
@@ -260,6 +268,11 @@ Rules for the content:
         return !body.isEmpty
     }
 
+    /// 生成与 prompt 完全一致的候选块文本（含 `[Pn]` 头，不截断）；供 `PreparedRetriever` 做预算与截断。
+    static func renderedCandidateText(for chunk: KnowledgeChunk, promptID: String) -> String {
+        renderCandidate(KnowledgeHit(chunk: chunk, fusedScore: 0, promptID: promptID)).text
+    }
+
     private static func renderCandidate(_ hit: KnowledgeHit) -> RenderedCandidate {
         let chunk = hit.chunk
         let rawTitle = chunk.itemTitle.flatMap { $0.isEmpty ? nil : $0 } ?? chunk.documentTitle
@@ -312,7 +325,7 @@ Rules for the content:
         return head + "…" + tail
     }
 
-    private static func truncateWithMarker(_ text: String, limit: Int) -> String {
+    static func truncateWithMarker(_ text: String, limit: Int) -> String {
         guard limit > 0 else { return "" }
         guard text.count > limit else { return text }
         if limit <= truncationMarker.count {

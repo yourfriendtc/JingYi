@@ -49,6 +49,8 @@ struct KnowledgeHit: Identifiable, Sendable, Equatable {
     let lexicalScore: Double?
     let semanticScore: Double?
     let promptID: String
+    /// retriever 生成、与 prompt 完全一致的候选块文本（含 `[Pn]` 与截断标记）；nil 时由 builder 现渲染。
+    let renderedText: String?
 
     var id: String { chunk.id }
 
@@ -57,12 +59,14 @@ struct KnowledgeHit: Identifiable, Sendable, Equatable {
         fusedScore: Double,
         lexicalScore: Double? = nil,
         semanticScore: Double? = nil,
-        promptID: String
+        promptID: String,
+        renderedText: String? = nil
     ) {
         self.chunk = chunk
         self.fusedScore = fusedScore
         self.lexicalScore = lexicalScore
         self.semanticScore = semanticScore
         self.promptID = promptID
+        self.renderedText = renderedText
     }
 }

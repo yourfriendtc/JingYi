@@ -175,12 +175,38 @@ final class LLMClientTests: XCTestCase {
         XCTAssertEqual(json["stream"] as? Bool, true)
         XCTAssertEqual(json["temperature"] as? Double ?? -1, 0.2, accuracy: 0.0001)
         XCTAssertEqual(json["max_tokens"] as? Int, 800)
+        let thinking = try XCTUnwrap(json["thinking"] as? [String: Any])
+        XCTAssertEqual(thinking["type"] as? String, "disabled")
         let jsonMessages = try XCTUnwrap(json["messages"] as? [[String: Any]])
         XCTAssertEqual(jsonMessages.count, 2)
         XCTAssertEqual(jsonMessages[0]["role"] as? String, "system")
         XCTAssertEqual(jsonMessages[0]["content"] as? String, "system prompt")
         XCTAssertEqual(jsonMessages[1]["role"] as? String, "user")
         XCTAssertEqual(jsonMessages[1]["content"] as? String, "hello")
+    }
+
+    func testRequestBuilderSendsThinkingDisabledOnlyForDeepSeekModels() throws {
+        let messages = [ChatMessage(role: .user, content: "hi")]
+
+        func bodyJSON(for model: String) throws -> [String: Any] {
+            let configuration = LLMConfiguration(model: model, apiKey: dummyKey)
+            let request = try LLMRequestBuilder.makeRequest(configuration: configuration, messages: messages)
+            let bodyData = try XCTUnwrap(request.httpBody)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+        }
+
+        for model in ["deepseek-flash", "deepseek-v4-pro", " DeepSeek-Flash "] {
+            let json = try bodyJSON(for: model)
+            let thinking = try XCTUnwrap(json["thinking"] as? [String: Any], "\(model) 应发送 thinking")
+            XCTAssertEqual(thinking["type"] as? String, "disabled", "\(model)")
+            XCTAssertEqual(thinking.count, 1, "\(model)")
+        }
+
+        for model in ["deepseek-chat", "gpt-4o-mini", ""] {
+            let json = try bodyJSON(for: model)
+            XCTAssertNil(json["thinking"], "\(model) 不应发送 thinking 字段")
+            XCTAssertFalse(json.keys.contains("thinking"), "\(model) JSON 不应包含 thinking key")
+        }
     }
 
     func testRequestBuilderRejectsEmptyAndInsecureHTTPBaseURL() throws {

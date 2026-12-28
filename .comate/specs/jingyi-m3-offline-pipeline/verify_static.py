@@ -200,7 +200,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 3. audits
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
 bad_imports: list[str] = []
 for path in swift_files:
     for match in re.finditer(r"(?m)^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", read(path)):
@@ -281,6 +281,18 @@ check(
         "stream: true",
         'case maxTokens = "max_tokens"',
         "request.httpBody = try JSONEncoder().encode(body)",
+    )),
+)
+check(
+    "LLMRequestBuilder sends thinking disabled only for deepseek-flash / deepseek-v4-pro",
+    all(token in llm_file for token in (
+        "struct LLMThinkingConfig: Encodable, Equatable, Sendable",
+        "let thinking: LLMThinkingConfig?",
+        "case thinking",
+        'static let thinkingDisabledModels: Set<String> = ["deepseek-flash", "deepseek-v4-pro"]',
+        "static let disabledThinking = LLMThinkingConfig(type: \"disabled\")",
+        "static func thinkingConfig(for model: String) -> LLMThinkingConfig?",
+        "thinking: thinkingConfig(for: configuration.model)",
     )),
 )
 check(
@@ -572,7 +584,9 @@ check(
 check(
     "RootView: DEBUG mock demo coordinator (MockTranslationEngine + MockLLMClient) + Release placeholder",
     all(token in root_file for token in (
-        "@State private var displaySettings = DisplaySettingsStore()",
+        "@State private var displaySettings: DisplaySettingsStore",
+        "DisplaySettingsStore()",
+        'ProcessInfo.processInfo.arguments.contains("-showKnowledgeBase")',
         'ProcessInfo.processInfo.arguments.contains("-showDisplaySettings")',
         "DisplaySettingsView(store: displaySettings)",
         "AutoSessionCoordinator(",
@@ -601,6 +615,7 @@ REQUIRED_TESTS = {
     ],
     "JingYiTests/LLMClientTests.swift": [
         "testRequestBuilderNormalizesURLAndSetsHeadersAndBody",
+        "testRequestBuilderSendsThinkingDisabledOnlyForDeepSeekModels",
         "testRequestBuilderRejectsEmptyAndInsecureHTTPBaseURL",
         "testConfigurationDefaultsAndRedactedDescriptionHidesAPIKey",
         "testHTTPStatusMappingMatrix",

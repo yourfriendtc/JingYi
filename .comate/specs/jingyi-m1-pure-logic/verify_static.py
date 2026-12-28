@@ -233,7 +233,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 4. import audit
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
 bad_imports: list[str] = []
 import_count = 0
 for path in swift_files:

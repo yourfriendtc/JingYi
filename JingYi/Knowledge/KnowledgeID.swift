@@ -46,6 +46,13 @@ enum KnowledgeID {
         "\(documentStableID)/chunk-\(order)"
     }
 
+    static let quickNamespace = "quick"
+
+    /// 快速添加问答的 chunk ID：`quick-<小写 uuid>`。
+    static func quickChunkID(uuid: String) -> String {
+        "\(quickNamespace)-\(encodeComponent(uuid.lowercased()))"
+    }
+
     private static func isUnreserved(_ byte: UInt8) -> Bool {
         switch byte {
         case UInt8(65)...UInt8(90),   // A-Z

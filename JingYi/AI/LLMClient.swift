@@ -38,13 +38,20 @@ struct LLMConfiguration: Equatable, Sendable {
     }
 }
 
-/// 请求体（docs/03 §3.1）：`model`、`messages`、`stream: true`、`temperature`、`max_tokens`。
+/// DeepSeek 官方当前默认开启 thinking（effort=high），实时字幕回答需要关闭。
+struct LLMThinkingConfig: Encodable, Equatable, Sendable {
+    let type: String
+}
+
+/// 请求体（docs/03 §3.1）：`model`、`messages`、`stream: true`、`temperature`、`max_tokens`；
+/// `thinking` 仅对 `deepseek-flash` / `deepseek-v4-pro` 发送，其他 OpenAI 兼容模型不发送该字段。
 struct LLMChatRequest: Encodable, Equatable, Sendable {
     let model: String
     let messages: [ChatMessage]
     let stream: Bool
     let temperature: Double
     let maxTokens: Int
+    let thinking: LLMThinkingConfig?
 
     enum CodingKeys: String, CodingKey {
         case model
@@ -52,6 +59,7 @@ struct LLMChatRequest: Encodable, Equatable, Sendable {
         case stream
         case temperature
         case maxTokens = "max_tokens"
+        case thinking
     }
 }
 
@@ -168,6 +176,14 @@ enum LLMRequestBuilder {
     static let requestTimeout: TimeInterval = 60
     static let resourceTimeout: TimeInterval = 600
     static let maxErrorBodyBytes = 65_536
+    /// 只有这两个 DeepSeek 模型发送 `thinking: {"type":"disabled"}`；其他模型不发送该字段。
+    static let thinkingDisabledModels: Set<String> = ["deepseek-flash", "deepseek-v4-pro"]
+    static let disabledThinking = LLMThinkingConfig(type: "disabled")
+
+    static func thinkingConfig(for model: String) -> LLMThinkingConfig? {
+        let normalized = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return thinkingDisabledModels.contains(normalized) ? disabledThinking : nil
+    }
 
     static func makeRequest(configuration: LLMConfiguration, messages: [ChatMessage]) throws -> URLRequest {
         let url = try LLMURLNormalizer.chatCompletionsURL(
@@ -185,7 +201,8 @@ enum LLMRequestBuilder {
             messages: messages,
             stream: true,
             temperature: configuration.temperature,
-            maxTokens: configuration.maxTokens
+            maxTokens: configuration.maxTokens,
+            thinking: thinkingConfig(for: configuration.model)
         )
         request.httpBody = try JSONEncoder().encode(body)
         return request

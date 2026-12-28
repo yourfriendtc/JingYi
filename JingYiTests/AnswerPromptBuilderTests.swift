@@ -764,6 +764,38 @@ final class AnswerPromptBuilderTests: XCTestCase {
         XCTAssertTrue(messages[1].content.contains("LATEST QUESTION — ENGLISH TRANSCRIPT:\n\(suspicious)\n"))
     }
 
+    func testRenderedTextFromRetrieverIsUsedAndStillDefensivelyTruncated() {
+        let chunk = makeChunk()
+        let custom = "[P1]\nTITLE: Custom rendered\nTYPE: QA\nQUESTION: What is ATP?\nPREPARED ANSWER — 中文:\n自定义中文\nPREPARED ANSWER — English:\nCustom English"
+        let hit = KnowledgeHit(chunk: chunk, fusedScore: 1, promptID: "P1", renderedText: custom)
+        let input = AnswerPromptInput(
+            kind: .question,
+            targetEnglish: "What is ATP?",
+            targetChinese: "什么是 ATP？",
+            candidates: [hit]
+        )
+        let user = AnswerPromptBuilder.build(input)[1].content
+        XCTAssertTrue(user.contains("TITLE: Custom rendered"))
+        XCTAssertFalse(user.contains("TITLE: ATP"))
+        XCTAssertTrue(user.contains("自定义中文"))
+
+        let long = "[P1]\nTITLE: Long\n" + String(repeating: "a", count: 2000)
+        let longHit = KnowledgeHit(chunk: chunk, fusedScore: 1, promptID: "P1", renderedText: long)
+        let longInput = AnswerPromptInput(
+            kind: .question,
+            targetEnglish: "What is ATP?",
+            targetChinese: "什么是 ATP？",
+            candidates: [longHit]
+        )
+        let longUser = AnswerPromptBuilder.build(longInput)[1].content
+        XCTAssertTrue(longUser.contains("…（已截断）"))
+        XCTAssertFalse(longUser.contains(String(repeating: "a", count: 1600)))
+
+        let rendered = AnswerPromptBuilder.renderedCandidateText(for: chunk, promptID: "P1")
+        XCTAssertTrue(rendered.hasPrefix("[P1]\nTITLE: ATP"))
+        XCTAssertTrue(rendered.contains("PREPARED ANSWER — English:"))
+    }
+
     func testChatMessageCodableRoundTrip() throws {
         let message = ChatMessage(role: .system, content: "hello")
         let data = try JSONEncoder().encode(message)

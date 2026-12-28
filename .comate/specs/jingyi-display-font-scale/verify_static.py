@@ -180,7 +180,7 @@ for path in swift_files:
 check("all Swift files pass delimiter/string/comment structure scan", not scan_errors, "\n      ".join(scan_errors))
 
 # ---------------------------------------------------------------- 3. audits
-allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog"}
+allowed_imports = {"Foundation", "CryptoKit", "SwiftUI", "XCTest", "JingYi", "AVFoundation", "Observation", "OSLog", "NaturalLanguage", "UniformTypeIdentifiers"}
 bad_imports: list[str] = []
 for path in swift_files:
     for match in re.finditer(r"(?m)^\s*(?:@testable\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", read(path)):
@@ -391,7 +391,8 @@ check(
 root_file = read(ROOT / "JingYi/App/RootView.swift")
 check(
     "RootView: shared store + DEBUG -showDisplaySettings route + Release placeholder",
-    "@State private var displaySettings = DisplaySettingsStore()" in root_file
+    "@State private var displaySettings: DisplaySettingsStore" in root_file
+    and "DisplaySettingsStore()" in root_file
     and 'ProcessInfo.processInfo.arguments.contains("-showDisplaySettings")' in root_file
     and "DisplaySettingsView(store: displaySettings)" in root_file
     and "SubtitleStageView(coordinator: demoCoordinator, displaySettings: displaySettings)" in root_file

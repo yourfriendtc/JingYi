@@ -4,7 +4,7 @@
 
 完整产品/架构/接入/知识库/提示词/验收规格位于 [`JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/`](JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/README.md)（v1.2 为当前唯一有效版本；v1.1 已废弃，不再采用）。
 
-## 当前状态（M0 / M1 / M2 离线阶段与字幕文字大小显示设置已完成真实编译与全量单测；M3 离线阶段已完成真实编译与全量单测，`9fac131` 的 Codemagic 新构建日志 `** TEST SUCCEEDED **`；M2 真机音频与真实讯飞接口待验证）
+## 当前状态（M0 / M1 / M2 离线阶段与字幕文字大小显示设置已完成真实编译与全量单测；M3 离线阶段已完成真实编译与全量单测，`9fac131` 的 Codemagic 新构建日志 `** TEST SUCCEEDED **`；M3 thinking disabled 修正与 M4 离线阶段已实现、静态校验通过，Codemagic 新构建结果待验证；M2 真机音频与真实讯飞接口待验证）
 
 - **M0 已完成**：规格文档阅读（v1.2）与摘要、风险清单、M0→M6 计划；Xcode 工程骨架（`JingYi` App target + `JingYiTests` 测试 target）；占位源码；资源与隐私清单；静态校验脚本。
 - **M1 已完成真实编译与全量单测**：Domain 模型；`QuestionDetector`；`ParagraphAggregator`（可注入调度器）；`AnswerTagParser`（含来源校验/降级）；`SSEDecoder`；`LLMURLNormalizer`；`XunfeiAuth`；`XunfeiResultAssembler`（合成 fixture）；`KnowledgePackV1`/`KnowledgeChunker`/`KnowledgeImporter`/`KnowledgeID`；`AnswerPromptBuilder`。
@@ -32,16 +32,24 @@
   - 修复后 Codemagic 新构建（`fb41bfc`，2026-12-27 15:44:44，用户提供的日志片段）：**`** TEST SUCCEEDED **`**（构建与测试运行完成）。粘贴片段只含尾部结果行，未包含 `Executed … tests` 计数行，因此测试计数（静态发现 268）未在日志中直接看到。
 - **M3 离线阶段已实现并通过 Codemagic 真实构建与全量单测（不接真实 DeepSeek Key / 真实讯飞，不做 M4 检索、M5 设置/Keychain、真机验收）**：
   - `AnswerJobQueue` / `AnswerPipeline`：单 worker（`workerTask` + `workerGeneration`）；`question` 优先于 `statement`、同类 FIFO、不抢占当前 streaming；pending `statement` 最多 2 个（超出丢弃最旧并标 `.cancelled`，空正文不显示），`question` 永不丢；`AnswerPromptBuilder` → `LLMClient.stream` → 逐 delta `AnswerTagParser` → 写回同一 `AIAnswer` → `finish(validSourceIDs:titles:)`；可重试错误（429/5xx/网络）重试一次并复用同一 `AIAnswer.id`、重试前清空正文；401/403/402/404/配置错误不重试、进入暂停态并清空未开始陈述、后续问题快速失败提示；空回答 → `.failed("AI 返回了空回答")`；`cancelAllForSuspend()` 取消未开始与当前 streaming、保留已显示正文并标 `.cancelled`、回前台不重放；
-  - `LLMClient`（OpenAI 兼容真实 SSE）：`LLMConfiguration`（默认 `https://api.deepseek.com` / `deepseek-flash`（可选 `deepseek-v4-pro`，按 DeepSeek 2026-12-27 官方文档）/ temperature 0.2 / max_tokens 800 / 仅 https，`redactedDescription` 不含 apiKey）、`LLMRequestBuilder`（POST `/chat/completions`、Bearer/Content-Type/Accept、请求超时 60s、资源超时 600s）、`OpenAICompatibleLLMClient`（`URLSession.bytes(for:)` 逐字节按 CR/LF/CRLF 切行并**保留空行**喂 `SSEDecoder`（不依赖会吞空行的 `AsyncLineSequence`）；`[DONE]`/无 `[DONE]` EOF/非流式 JSON 回退/SSE 错误帧；非 2xx 读取 ≤64KB 错误体后只映射简短中文提示，不暴露服务端原文/密钥）；
+  - `LLMClient`（OpenAI 兼容真实 SSE）：`LLMConfiguration`（默认 `https://api.deepseek.com` / `deepseek-flash`（可选 `deepseek-v4-pro`，按 DeepSeek 2026-12-27 官方文档）/ temperature 0.2 / max_tokens 800 / 仅 https，`redactedDescription` 不含 apiKey）、`LLMRequestBuilder`（POST `/chat/completions`、Bearer/Content-Type/Accept、请求超时 60s、资源超时 600s；**M3 修正：仅 `deepseek-flash` / `deepseek-v4-pro` 请求体顶层发送 `"thinking": {"type":"disabled"}`，其他 OpenAI 兼容模型不发送该字段**）、`OpenAICompatibleLLMClient`（`URLSession.bytes(for:)` 逐字节按 CR/LF/CRLF 切行并**保留空行**喂 `SSEDecoder`（不依赖会吞空行的 `AsyncLineSequence`）；`[DONE]`/无 `[DONE]` EOF/非流式 JSON 回退/SSE 错误帧；非 2xx 读取 ≤64KB 错误体后只映射简短中文提示，不暴露服务端原文/密钥）；
   - `MockLLMClient`（整文件 `#if DEBUG`）：按 prompt TASK + 目标英文（`targetEnglish(in:)`，只看 `ENGLISH TRANSCRIPT:` 下一行，避免候选资料关键词误触发）+ 候选回放 prepared / mixed / general 三种标签输出，分块（默认 5 字符）流式，记录请求供测试断言；
   - `AutoSessionCoordinator`（`@MainActor @Observable`，取代 `SubtitleStageModel`）：接入 `ParagraphAggregator`（问句立即、陈述 2.2s 聚合、25s/900 字符强制成段）；字幕事件处理（upsert、final 不可变、`ingest`、`onProposal` → `pipeline.enqueue`）全部同步、不 `await` AI；`suspendForBackground()`（聚合器 `suspend` + pipeline 取消 + `engine.finish()`）与 `resumeIfNeeded()`（自动重连、不重放）；
   - UI：`LiveCaptionColumn`（最近 3 条字幕、英文在上中文在下、旧句 0.6 透明度、自动换行不截断、自动滚底）；`AIAnswerColumn`（最近 3 条可见回答、来源标签 `备课资料` / `备课资料 + AI 补充` / `AI 综合回答`、prepared/mixed 可附 ` · 标题`、`（已暂停）`、失败错误行、无协议标签、`DisplayStyle` × `fontScale` 的 26/25/15pt 字号、自动换行/滚底）；`SubtitleStageView` 改为横屏左右 60/40、竖屏上下 55/45 双栏，仍无任何按钮/输入/导航/状态栏/工具栏；`RootView` DEBUG 演示改为 `AutoSessionCoordinator(engine: MockTranslationEngine, llmClient: MockLLMClient, isDemo: true)`，保留 `-showDisplaySettings` 与 Release 占位；
-  - 测试：新增 64 个测试（`AnswerJobQueue` 7、`LLMClient` 15、`AnswerPipeline` 15、`MockLLMClient` 5、`AnswerPresentation` 6、`AutoSessionCoordinator` 16，其中 7 个为原 `SubtitleStageModelTests` 同名移植并删除旧文件）；全仓 **325** 个测试方法；6 个静态校验脚本全部通过（M3 33 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。
+  - 测试：新增 64 个测试（`AnswerJobQueue` 7、`LLMClient` 15、`AnswerPipeline` 15、`MockLLMClient` 5、`AnswerPresentation` 6、`AutoSessionCoordinator` 16，其中 7 个为原 `SubtitleStageModelTests` 同名移植并删除旧文件）；全仓 **325** 个测试方法（M4 后全仓 383）；静态校验脚本全部通过（M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。
   - 首次 Codemagic 构建（`b3681d8`，含 M3 `78b27e6`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）实际日志：App target 编译通过；`JingYiTests` 仅 `MockLLMClientTests.swift:150/171` 报 `error: call can throw, but the error is not handled`（`for await` 遍历 `AsyncThrowingStream` 未写 `try await`，测试函数未标 `throws`），测试未运行（`TEST FAILED`，`Run unit tests` 退出码 65）。已改为 `async throws` + `for try await`（commit `f161152`），并在 M3 静态校验增加 1 项防回归断言（M3 33 项）。
   - 第二次 Codemagic 构建（`f161152`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）实际日志：**构建通过、测试实际运行**，325 个测试中 2 个失败（`** TEST FAILED **`，退出码 65）：① `LLMClientTests.testStreamingSSEWithStubProtocol`——`AsyncLineSequence` 未保留 SSE 事件间的空行，多事件 SSE 被合并为一段导致 `[DONE]` 前无 delta；② `MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral`——`scriptedAnswer` 在整段 user prompt 里找关键词，候选资料中的 mitosis 使 ATP 问句被误判为 prepared。已修复：`OpenAICompatibleLLMClient` 改为逐字节按 CR/LF/CRLF 切行并保留空行喂 `SSEDecoder`（不再使用 `AsyncLineSequence`）；`MockLLMClient` 关键词只匹配目标英文（`targetEnglish(in:)`）；EOF 测试改为两事件 SSE 固件；M3 静态校验同步断言（M3 33 项）。
   - 第三次 Codemagic 构建（`9fac131`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器，用户提供的日志片段，2026-12-28 01:12:59）：构建与测试运行完成，日志 **`** TEST SUCCEEDED **`**（`Testing started completed`，耗时 55.008 秒）。粘贴片段只含尾部结果行，未包含 `Executed … tests` 计数行，因此测试计数（静态发现 325 个测试方法）未在日志中直接看到。**M3 离线阶段已完成真实编译与全量单测**；真实 DeepSeek 流式接口与测试连接、真实讯飞 V2.0、真机音频、模拟器人工视觉验收保持「待验证」。
-- **仍待验证（保持）**：真机/模拟器实际音频采集（麦克风权限、`AVAudioConverter` 重采样、中断/路由/后台挂起恢复）；真实讯飞同声传译 **V2.0** 接口（真实 adapter 前必须以控制台 V2.0 文档确认 endpoint/鉴权/serviceId/参数/响应字段/`sentenceKey` 映射/脱敏 fixture，**禁止照抄 V1 占位**）；真实 DeepSeek（或兼容服务）流式请求、测试连接与 401/402/429 真实行为；双栏舞台与设置页的模拟器人工视觉验收（自动换行/滚底/`（已暂停）`/演示模式）；GitHub Actions 为外部 runner 容量问题，最终验收以 Codemagic 实际结果为准。
-- **未开始**：M2 真实讯飞 adapter/连接与真实验证；M4 备课检索与备课优先；M5 设置向导/Keychain/生命周期接入；M6 加固与真机验收。
+- **M3 修正（2026-12-28）：DeepSeek thinking disabled**：DeepSeek 官方当前默认开启 thinking（effort=high），会拖慢实时字幕回答。`LLMRequestBuilder` 仅对 `deepseek-flash` / `deepseek-v4-pro`（trim + 小写精确匹配）在请求体顶层加入 `"thinking": {"type":"disabled"}`；`deepseek-chat` / `gpt-4o-mini` 等其他 OpenAI 兼容模型 JSON 中完全不含 `thinking` key；`LLMClientTests` 新增矩阵测试；覆盖冻结 v1.2 docs/03（原文未改，覆盖决定记录于此及 `.comate/specs/jingyi-m4-offline-retrieval/`）。
+- **M4 离线阶段已实现、静态校验通过；Codemagic 新构建结果待验证（不接真实 DeepSeek Key/接口、不接真实讯飞、不做 M5 设置向导/Keychain、不做真机验收）**：
+  - `KnowledgeStore`（`@MainActor @Observable`）：持久化到 `Application Support/JingYi/knowledge/documents.json`（`.atomic`）；导入 JSON / Markdown / TXT（复用 `KnowledgeImporter`，10MB、中文错误、security-scoped 读取、重复 `stableID` 默认拒绝并确认覆盖）；快速添加问答写入 `我的问答`（`quick-<UUID>`，问题必填、中英文答案至少一个、别名逗号/中文逗号/换行拆分）；启用/禁用、删除、清空；每次变更事务化（先构建新索引 → 原子写盘 → 替换内存）；统计 `已启用 N 条问答 · M 段笔记` 与索引状态（`索引完成` / `语义索引不可用，使用关键词检索`）；损坏快照回退空库；
+  - 检索：`KnowledgeTokenizer`（`NLTokenizer(unit: .word)`、Unicode 归一化/小写、停用词、轻量复数/所有格归一、中文词 + 字符 bigram）；`BM25Index`（question×3.0 / aliases×2.5 / keywords×2.0 / title×1.5 / answers-or-body×1.0，k1=1.5、b=0.75，top 12，稳定排序）；`SemanticIndex`（`NLEmbedding.sentenceEmbedding(for: .english)` 可用则用，不可用/生成失败优雅退回纯 BM25；英文 `embeddingText`、cosine > 0.15、top 12）；`PreparedRetriever`（RRF `1/(60+rank)`、top 8、单候选 >1500 字符截断并追加 `…（已截断）`、总预算 ≤6000、promptID P1…P8、同分按 chunkID 稳定排序、重复调用可复现）；
+  - 回答接入：`AnswerPipeline` 在 LLM 调用前经 `candidatesProvider(job)` 调用 `KnowledgeStore.candidates(for:)`（query = 目标英文 + 中文，semanticQuery = 目标英文；question/statement 都检索）；候选含 `renderedText` 直接进入 `AnswerPromptBuilder`（仍保留 1500/6000 防御性截断）；`AnswerTagParser.finish(validSourceIDs:titles:)` 用本次候选 P1…P8 与 `itemTitle ?? documentTitle` 校验，prepared/mixed 无合法来源降级 general 并清空标题，`AIAnswer.mode/sourceTitles` 与三种来源标签生效；
+  - 设置页知识库界面：`KnowledgeBaseView`（状态/索引、`导入文件`、`添加问答`、`测试检索`、文档列表启用 Toggle/删除、清空二次确认、隐私说明）、`QuickAddQAView`（问题/别名/中文标准答案/English answer/保存）、`KnowledgeRetrievalTestView`（同一检索器、不调用大模型、候选数量/前 5 标题/lexical·semantic·fused 分数/前 120 字符摘要，无候选显示 `没有找到可能相关的备课内容，将使用 AI 综合回答`）；DEBUG `RootView` 增加 `-showKnowledgeBase`，演示协调器注入 `KnowledgeStore.candidates(for:)`；运行态双栏舞台仍无任何控件；
+  - 测试：新增/更新 `LLMClientTests`（thinking 矩阵）、`KnowledgeTokenizerTests`、`BM25IndexTests`、`SemanticIndexTests`、`PreparedRetrieverTests`、`KnowledgeStoreTests`、`AnswerPipelineRetrievalTests`、`AnswerPromptBuilderTests`、`Helpers/KnowledgeTestDoubles.swift`；全仓 **383** 个测试方法、79 个 Swift 文件；7 个静态校验脚本全部通过（M4 33 / M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。sample 查询命中 `bio-q12`、half-covered 查询命中 `half-q1`；prepared/mixed/general、非法 source 降级、空库、禁用文档、快速添加均有单测与 Mock 覆盖；
+  - 说明：M4 索引同步重建（不显示 `正在建立语义索引…`，不持久化 embedding 缓存）；`NLEmbedding` 在模拟器/真机的可用性与实际语义召回质量待验证。**Codemagic 新构建结果待验证**；真实 DeepSeek 流式接口/测试连接（含 thinking disabled 真实行为）、真实讯飞 V2.0、真机音频、知识库/设置页/双栏舞台人工视觉验收保持「待验证」。
+- **仍待验证（保持）**：真机/模拟器实际音频采集（麦克风权限、`AVAudioConverter` 重采样、中断/路由/后台挂起恢复）；真实讯飞同声传译 **V2.0** 接口（真实 adapter 前必须以控制台 V2.0 文档确认 endpoint/鉴权/serviceId/参数/响应字段/`sentenceKey` 映射/脱敏 fixture，**禁止照抄 V1 占位**）；真实 DeepSeek（或兼容服务）流式请求、测试连接与 401/402/429 真实行为、thinking disabled 真实响应；知识库/设置页与双栏舞台的模拟器人工视觉验收（自动换行/滚底/`（已暂停）`/演示模式/导入/测试检索）；`NLEmbedding` 真实语义召回质量；GitHub Actions 为外部 runner 容量问题，最终验收以 Codemagic 实际结果为准。
+- **未开始**：M2 真实讯飞 adapter/连接与真实验证；M5 设置向导/Keychain/生命周期接入；M6 加固与真机验收。
 
 ### 验证状态矩阵
 
@@ -49,19 +57,21 @@
 |---|---|---|
 | 读完全部文档 / 摘要 / 风险 / 计划 | 已验证（文档审阅） | 见 `.comate/specs/jingyi-m0-skeleton/doc.md` |
 | 工程文件 / plist / XML / JSON / PNG / pbxproj 引用静态一致性 | 已验证（Windows 上运行 M0 `verify_static.py`，50 项全部通过） | 见 `.comate/specs/jingyi-m0-skeleton/summary.md` |
-| M1 纯逻辑静态校验（文件/结构扫描/fixture 哈希/prompt 逐字一致/无第三方依赖/无声审计/测试方法存在性） | 已验证（Windows 上运行 M1 `verify_static.py`，22 项全部通过；返工脚本 57 项全部通过；全仓 325 个测试方法） | 见 `.comate/specs/jingyi-m1-pure-logic/`、`.comate/specs/jingyi-m1-rework/` |
+| M1 纯逻辑静态校验（文件/结构扫描/fixture 哈希/prompt 逐字一致/无第三方依赖/无声审计/测试方法存在性） | 已验证（Windows 上运行 M1 `verify_static.py`，22 项全部通过；返工脚本 57 项全部通过；全仓 383 个测试方法） | 见 `.comate/specs/jingyi-m1-pure-logic/`、`.comate/specs/jingyi-m1-rework/` |
 | M1 返工遗留修复（KnowledgeID 无歧义 ID / 截断候选实质正文 / 句序 flush） | 已完成真实编译与全量单测（含 SSEDecoder CRLF / assembler `ls` 语义修复，commit `0f8c40e`） | Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，254/254 `TEST SUCCEEDED` |
-| M2 离线静态校验（AudioChunk/PCM16Chunker/AudioCaptureService 采集-only/Mock `#if DEBUG`/协调器无控件+演示模式/Wire 骨架配置集中+tts 忽略） | 已验证（Windows 上运行 M2 `verify_static.py`，34 项全部通过；全仓 325 个测试方法） | 见 `.comate/specs/jingyi-m2-offline-stage/`；**M2 离线真实编译与全量单测已通过**（见下行） |
-| 字幕文字大小 / 显示设置静态校验（`DisplayStyle` 共享样式、`display.fontScale` 持久化、设置页控件与实时预览、舞台/回答列无字号控件/自动换行/滚底、DEBUG 入口） | 已验证（Windows 上运行 `jingyi-display-font-scale/verify_static.py`，28 项全部通过；全仓 325 个测试方法） | 见 `.comate/specs/jingyi-display-font-scale/`；**非编译/运行结果** |
-| M3 离线静态校验（`AnswerJobQueue`/`AnswerPipeline` 单 worker+重试+取消、`LLMClient` 真实 SSE 与错误映射、`MockLLMClient` `#if DEBUG`、`AutoSessionCoordinator` 同步字幕路径+聚合器接入、`LiveCaptionColumn`/`AIAnswerColumn` 双栏+共享字号、`RootView` Mock 演示链） | 已验证（Windows 上运行 `jingyi-m3-offline-pipeline/verify_static.py`，33 项全部通过；全仓 325 个测试方法） | 见 `.comate/specs/jingyi-m3-offline-pipeline/`；**非编译/运行结果** |
-| M0/M1/M2/M3 源码审计（允许 AVFoundation 仅用于采集；`URLSession` 仅 `LLMClient.swift`；禁止播放/TTS/输出节点/录音文件、Speech、WebSocket、真实讯飞引擎、密钥） | 已验证（静态字符串检查） | 每轮继续执行 |
-| 真实构建与全量单测（Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器） | **`0f8c40e` 通过：254/254，日志 `TEST SUCCEEDED`；显示设置 `fb41bfc` 新构建日志 `** TEST SUCCEEDED **`**（粘贴片段未含 `Executed` 计数行）；`b3681d8`（含 M3）首次构建测试 target 编译失败（`MockLLMClientTests.swift` 2 处 `for await`）；`f161152` 第二次构建编译通过、测试运行、2 个失败（多事件 SSE 空行丢失 / Mock 关键词误判），已修复；**`9fac131` 第三次构建日志 `** TEST SUCCEEDED **`**（2026-12-28 01:12:59，粘贴片段未含 `Executed` 计数行，静态发现 325 个测试方法） | M0、M1、M2 离线阶段、显示设置与 M3 离线阶段均已完成真实编译与测试；M2 真机音频与真实讯飞/DeepSeek 接口仍待验证 |
-| Xcode 16+ 打开工程 / `xcodebuild build` | 已在 Codemagic（Xcode 16.4）实际通过（0f8c40e、fb41bfc、9fac131）；M3 改动（`f161152`、`9fac131`）App target 与测试 target 均已编译通过 | 本机 Mac 打开工程仍未直接验证 |
-| `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 + 修复轮 2 + 显示设置 14 + M3 离线 57 = 325） | **0f8c40e 时 254/254 已通过；显示设置 14 个测试在 `fb41bfc` 新构建中随 `TEST SUCCEEDED` 通过；M3 新增 64、移除旧舞台 7，全仓 325 个测试方法，`9fac131` 新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）** | 2026-12-28 Codemagic 实际运行 |
+| M2 离线静态校验（AudioChunk/PCM16Chunker/AudioCaptureService 采集-only/Mock `#if DEBUG`/协调器无控件+演示模式/Wire 骨架配置集中+tts 忽略） | 已验证（Windows 上运行 M2 `verify_static.py`，34 项全部通过；全仓 383 个测试方法） | 见 `.comate/specs/jingyi-m2-offline-stage/`；**M2 离线真实编译与全量单测已通过**（见下行） |
+| 字幕文字大小 / 显示设置静态校验（`DisplayStyle` 共享样式、`display.fontScale` 持久化、设置页控件与实时预览、舞台/回答列无字号控件/自动换行/滚底、DEBUG 入口） | 已验证（Windows 上运行 `jingyi-display-font-scale/verify_static.py`，28 项全部通过；全仓 383 个测试方法） | 见 `.comate/specs/jingyi-display-font-scale/`；**非编译/运行结果** |
+| M3 离线静态校验（`AnswerJobQueue`/`AnswerPipeline` 单 worker+重试+取消、`LLMClient` 真实 SSE 与错误映射 + thinking disabled、`MockLLMClient` `#if DEBUG`、`AutoSessionCoordinator` 同步字幕路径+聚合器接入、`LiveCaptionColumn`/`AIAnswerColumn` 双栏+共享字号、`RootView` Mock 演示链） | 已验证（Windows 上运行 `jingyi-m3-offline-pipeline/verify_static.py`，34 项全部通过；全仓 383 个测试方法） | 见 `.comate/specs/jingyi-m3-offline-pipeline/`；**非编译/运行结果** |
+| M4 离线静态校验（`KnowledgeStore` 持久化/快速添加/启停/删除/清空/事务化、`KnowledgeTokenizer`/`BM25Index`/`SemanticIndex`/`PreparedRetriever` RRF/top8/6000/promptID、`KnowledgeHit.renderedText`、`AnswerPipeline` 检索与来源校验、`KnowledgeBaseView`/`QuickAddQAView`/`KnowledgeRetrievalTestView`、`RootView` `-showKnowledgeBase`、运行态无控件） | 已验证（Windows 上运行 `jingyi-m4-offline-retrieval/verify_static.py`，33 项全部通过；全仓 383 个测试方法、79 个 Swift 文件） | 见 `.comate/specs/jingyi-m4-offline-retrieval/`；**非编译/运行结果** |
+| M0/M1/M2/M3/M4 源码审计（允许 AVFoundation 仅用于采集；`URLSession` 仅 `LLMClient.swift`；禁止播放/TTS/输出节点/录音文件、Speech、WebSocket、真实讯飞引擎、密钥） | 已验证（静态字符串检查） | 每轮继续执行 |
+| 真实构建与全量单测（Codemagic macOS + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器） | **`0f8c40e` 通过：254/254，日志 `TEST SUCCEEDED`；显示设置 `fb41bfc` 新构建日志 `** TEST SUCCEEDED **`**（粘贴片段未含 `Executed` 计数行）；`b3681d8`（含 M3）首次构建测试 target 编译失败（`MockLLMClientTests.swift` 2 处 `for await`）；`f161152` 第二次构建编译通过、测试运行、2 个失败（多事件 SSE 空行丢失 / Mock 关键词误判），已修复；**`9fac131` 第三次构建日志 `** TEST SUCCEEDED **`**（2026-12-28 01:12:59，粘贴片段未含 `Executed` 计数行，静态发现 325 个测试方法）；**M3 thinking disabled + M4 离线阶段（383 测试方法）Codemagic 新构建结果待验证** | M0、M1、M2 离线阶段、显示设置与 M3 离线阶段均已完成真实编译与测试；M4 修复提交已推送，等待 Codemagic 实际日志；M2 真机音频与真实讯飞/DeepSeek 接口仍待验证 |
+| Xcode 16+ 打开工程 / `xcodebuild build` | 已在 Codemagic（Xcode 16.4）实际通过（0f8c40e、fb41bfc、9fac131）；M3 改动（`f161152`、`9fac131`）App target 与测试 target 均已编译通过；M4 新代码（NaturalLanguage/UniformTypeIdentifiers、`@Observable` store、SwiftUI 知识库视图）尚未经 Xcode 编译 | 本机 Mac 打开工程仍未直接验证 |
+| `JingYiTests` 全部单元测试（M0 3 + M1 218 + M2 离线 31 + 修复轮 2 + 显示设置 14 + M3 离线 57 + M4 离线 58 = 383） | **0f8c40e 时 254/254 已通过；显示设置 14 个测试在 `fb41bfc` 新构建中随 `TEST SUCCEEDED` 通过；M3 新增 64、移除旧舞台 7，全仓 325 个测试方法，`9fac131` 新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）；M4 新增/更新 58 个测试方法后全仓 383，Codemagic 新构建待验证** | 2026-12-28 Codemagic 实际运行 |
 | 讯飞同声传译 英文→中文真实接口 / 真实脱敏 fixture（当前产品页为 **V2.0**） | **待验证（需 Mac + 凭证 + 控制台 V2.0 文档）** | M1 仅 V1 签名/URL/assembler 合成测试；M2 仅 `XunfeiWireModels` V1 占位骨架与合成 fixture（注释已标注禁止直接用于真实 adapter）；未接真实接口，真实 adapter 前必须按 V2.0 文档重写 |
 | 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机运行）** | 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过；未在真机/模拟器实际运行音频采集 |
 | 临时字幕舞台与双栏回答列（Mock 演示布局/自动滚动/演示模式标识/来源标签/`（已暂停）`/字号缩放） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`MockLLMClient`/`AutoSessionCoordinator` 单元测试与静态校验通过；未在模拟器做人工视觉验收 |
-| DeepSeek 流式 Chat Completions（真实接口 / 测试连接；默认模型 `deepseek-flash`，可选 `deepseek-v4-pro`，Base URL `https://api.deepseek.com`） | **待验证（需 Mac + API Key）** | M3 已实现 `OpenAICompatibleLLMClient`（真实 SSE 解析，URLProtocol 桩测试）并按 2026-12-27 官方文档更新默认模型；未接真实 Key 与真实接口；M4 接入备课检索后做真实端到端 |
+| DeepSeek 流式 Chat Completions（真实接口 / 测试连接；默认模型 `deepseek-flash`，可选 `deepseek-v4-pro`，Base URL `https://api.deepseek.com`；DeepSeek 模型关闭 thinking） | **待验证（需 Mac + API Key）** | M3 已实现 `OpenAICompatibleLLMClient`（真实 SSE 解析，URLProtocol 桩测试）并按 2026-12-27 官方文档更新默认模型；M3 修正仅对 `deepseek-flash`/`deepseek-v4-pro` 发送 `thinking: {"type":"disabled"}`（请求体单测覆盖）；未接真实 Key 与真实接口；真实 thinking disabled 行为待真实请求确认；M4 已接入本地备课检索与来源校验，真实端到端待验证 |
+| 知识库与检索（`KnowledgeStore` 持久化/导入/快速添加/启停/删除/清空、BM25 + `NLEmbedding` 语义 + RRF、6000 预算、测试检索 UI） | **离线实现完成，静态校验通过；Codemagic 新构建待验证；人工视觉验收与 `NLEmbedding` 实际召回待验证** | sample 查询命中 `bio-q12`、half-covered 命中 `half-q1` 由单元测试覆盖；真实设备上 `NLEmbedding` 可用性与召回质量未验证 |
 | 真机验收（docs/06 §3.1–3.6） | **待验证（需 iPad 真机 + 真实密钥）** | M6 逐项记录 |
 
 ## 环境要求
@@ -72,13 +82,13 @@
 - Swift 5 语言模式（`SWIFT_VERSION = 5.0`）
 - 真机安装需要自己的 Apple Developer Team（在 Xcode 的 Signing & Capabilities 选择）；模拟器无需签名
 
-## 项目文件树（M0 + M1 + M2 离线 + 显示设置 + M3 离线）
+## 项目文件树（M0 + M1 + M2 离线 + 显示设置 + M3 离线 + M4 离线）
 
 ```text
 面试软件/
 ├─ JingYi.xcodeproj/                          # objectVersion 77；App + Tests；同步文件夹分组
 ├─ JingYi/
-│  ├─ App/                                    # JingYiApp.swift；RootView.swift（DEBUG 演示舞台 / -showDisplaySettings 设置页 / Release 占位）
+│  ├─ App/                                    # JingYiApp.swift；RootView.swift（DEBUG 演示舞台 / -showKnowledgeBase / -showDisplaySettings / Release 占位）
 │  ├─ Audio/
 │  │  ├─ AudioChunk.swift                     # AudioChunk + PCM16Chunker（40ms/1280 字节）
 │  │  ├─ MicrophonePermission.swift           # AVAudioApplication 权限包装
@@ -89,7 +99,7 @@
 │  │  ├─ AnswerProposal.swift
 │  │  ├─ AnswerPresentation.swift             # 来源标签/`（已暂停）`/错误行/可见性纯函数
 │  │  ├─ PreparedDocument.swift
-│  │  └─ KnowledgeChunk.swift                 # KnowledgeChunk / KnowledgeHit
+│  │  └─ KnowledgeChunk.swift                 # KnowledgeChunk / KnowledgeHit（含 renderedText）
 │  ├─ Session/
 │  │  ├─ AutoAnswerPolicy.swift               # 2.2s / 25s / 900 / context 4
 │  │  ├─ SessionScheduling.swift              # @MainActor 协议 + TaskSessionScheduler
@@ -100,8 +110,8 @@
 │  │  ├─ AnswerTagParser.swift                # 逐字符解析 + finish 来源校验/降级
 │  │  ├─ SSEDecoder.swift                     # 增量 SSE + 非流式 JSON 回退 + AsyncThrowingStream
 │  │  ├─ LLMURLNormalizer.swift               # baseURL → /chat/completions
-│  │  ├─ AnswerPromptBuilder.swift            # docs/05 system prompt 逐字 + user 模板 + 截断预算
-│  │  ├─ LLMClient.swift                      # LLMConfiguration（默认模型 deepseek-flash，可选 deepseek-v4-pro）/LLMClientError/LLMRequestBuilder/OpenAICompatibleLLMClient
+│  │  ├─ AnswerPromptBuilder.swift            # docs/05 system prompt 逐字 + user 模板 + 截断预算 + renderedText 接入
+│  │  ├─ LLMClient.swift                      # LLMConfiguration（默认模型 deepseek-flash，可选 deepseek-v4-pro）/LLMClientError/LLMRequestBuilder（thinking disabled）/OpenAICompatibleLLMClient
 │  │  ├─ MockLLMClient.swift                  # #if DEBUG Mock（prepared/mixed/general 预置输出 + 分块流式）
 │  │  ├─ AnswerJobQueue.swift                 # AnswerJob + question 优先/statement 最多 2/FIFO
 │  │  └─ AnswerPipeline.swift                 # 单 worker/重试一次/取消保留正文/暂停态/可见回答
@@ -113,16 +123,24 @@
 │  │     ├─ XunfeiWireModels.swift            # V1 占位请求配置/帧、响应解码、tts 忽略（当前产品页 V2.0，禁止照抄 V1）
 │  │     └─ XunfeiResultAssembler.swift       # sentenceKey 状态机 + draining + 对齐窗口
 │  ├─ Knowledge/
-│  │  ├─ KnowledgeID.swift                    # 命名空间 + 组件转义全局 ID
+│  │  ├─ KnowledgeID.swift                    # 命名空间 + 组件转义全局 ID + quickChunkID
 │  │  ├─ KnowledgePackV1.swift                # JSON schema 校验 + note 分块 + 中文错误
 │  │  ├─ KnowledgeChunker.swift               # Markdown/TXT 分节分块 + overlap 预算
-│  │  └─ KnowledgeImporter.swift              # importJSON / importMarkdown / importFile
+│  │  ├─ KnowledgeImporter.swift              # importJSON / importMarkdown / importFile
+│  │  ├─ KnowledgeTokenizer.swift             # NLTokenizer 分词/停用词/轻量复数/CJK bigram
+│  │  ├─ BM25Index.swift                      # 字段加权 BM25（k1=1.5/b=0.75/top 12/稳定排序）
+│  │  ├─ SemanticIndex.swift                  # SemanticEmbedder / NLSentenceEmbedder / DisabledSemanticEmbedder / cosine 阈值
+│  │  ├─ PreparedRetriever.swift              # BM25 + 语义 + RRF + top 8 + 1500/6000 预算 + P1…P8
+│  │  └─ KnowledgeStore.swift                 # documents.json 持久化/导入/快速添加/启停/删除/清空/事务化重建
 │  ├─ UI/
 │  │  ├─ Display/
 │  │  │  ├─ DisplayStyle.swift                # 共享字号角色/基准 30·32·26·25/标签≥15/配色/快捷档位
 │  │  │  └─ DisplaySettingsStore.swift        # display.fontScale 持久化（UserDefaults）+ @Observable
 │  │  ├─ Settings/
-│  │  │  └─ DisplaySettingsView.swift         # 设置页「显示设置」：Slider/档位/百分比/恢复标准/四类预览
+│  │  │  ├─ DisplaySettingsView.swift         # 设置页「显示设置」：Slider/档位/百分比/恢复标准/四类预览
+│  │  │  ├─ KnowledgeBaseView.swift           # 设置页「知识库」：导入/添加/测试检索/文档启停删除/清空确认
+│  │  │  ├─ QuickAddQAView.swift              # 快速添加问答表单
+│  │  │  └─ KnowledgeRetrievalTestView.swift  # 测试检索（不调用大模型，前 5 标题/分数/摘要）
 │  │  └─ Runtime/
 │  │     ├─ LiveCaptionColumn.swift           # 字幕列（最近 3 条、共享 scale、自动换行/滚底、无控件）
 │  │     ├─ AIAnswerColumn.swift              # 回答列（来源标签/`（已暂停）`/错误行、共享 scale、自动换行/滚底）
@@ -145,13 +163,20 @@
 │  ├─ XunfeiWireModelsTests.swift
 │  ├─ DisplaySettingsTests.swift              # 字号 clamp/持久化 round-trip/旧配置默认/基准×scale（14）
 │  ├─ AnswerJobQueueTests.swift               # 队列顺序/statement 裁剪/question 永不丢（7）
-│  ├─ LLMClientTests.swift                    # 请求构造/错误映射/URLProtocol 桩真实客户端（15）
+│  ├─ LLMClientTests.swift                    # 请求构造/thinking disabled 矩阵/错误映射/URLProtocol 桩真实客户端（16）
 │  ├─ AnswerPipelineTests.swift               # 单 worker/重试/暂停/取消保留正文/来源标题（15）
 │  ├─ MockLLMClientTests.swift                # #if DEBUG；三种标签/分块/parser 联调（5）
 │  ├─ AnswerPresentationTests.swift           # 标签/暂停/错误/可见性/回答列字号（6）
 │  ├─ AutoSessionCoordinatorTests.swift       # 舞台测试移植（7）+ 聚合器/演示链（9）
+│  ├─ KnowledgeTokenizerTests.swift           # 归一化/停用词/复数/CJK/空输入（7）
+│  ├─ BM25IndexTests.swift                    # 字段权重/中文/最多 12/稳定排序（7）
+│  ├─ SemanticIndexTests.swift                # cosine/不可用回退/阈值/embeddingText（6）
+│  ├─ PreparedRetrieverTests.swift            # sample bio-q12/half-q1/RRF/预算/promptID/可复现（12）
+│  ├─ KnowledgeStoreTests.swift               # 导入/持久化/覆盖/快速添加/启停/删除/损坏文件（15）
+│  ├─ AnswerPipelineRetrievalTests.swift      # pipeline + 检索：prepared/mixed/general/非法 source/禁用/Mock（9）
 │  ├─ Helpers/ManualSessionScheduler.swift    # 可控时钟（测试不真实 sleep）
 │  ├─ Helpers/LLMTestDoubles.swift            # FakeLLMClient / AsyncGate / waitUntilCondition
+│  ├─ Helpers/KnowledgeTestDoubles.swift      # FakeSemanticEmbedder / makeTestChunk
 │  ├─ Helpers/TestFixtures.swift              # bundle → #filePath 回退
 │  └─ Fixtures/
 │     ├─ XunfeiSyntheticFixtures.swift        # SYNTHETIC；非真实讯飞响应
@@ -166,7 +191,8 @@
 │  ├─ jingyi-m2-offline-stage/                # M2 离线 doc / tasks / summary / verify
 │  ├─ jingyi-display-font-scale/              # 显示设置/字号 doc / tasks / summary / verify
 │  ├─ jingyi-m3-offline-pipeline/             # M3 离线 doc / tasks / summary / verify
-│  └─ jingyi-provider-defaults-update/        # 服务商默认配置更新（deepseek-flash / 讯飞 V2.0 备注）doc / tasks / summary
+│  ├─ jingyi-provider-defaults-update/        # 服务商默认配置更新（deepseek-flash / 讯飞 V2.0 备注）doc / tasks / summary
+│  └─ jingyi-m4-offline-retrieval/            # M3 thinking disabled 修正 + M4 离线检索 doc / tasks / summary / verify
 ├─ .github/workflows/ios-test.yml             # iOS Build & Test（按用户要求未修改/未重复触发）
 ├─ JingYi-iPad-Framework-v1.2/                # 当前唯一有效规格（未修改）
 ├─ JingYi-iPad-Framework-v1.1/                # 旧版规格，已废弃，不再采用
@@ -192,7 +218,7 @@
 | Speech 框架 | 不使用，不声明 `NSSpeechRecognitionUsageDescription` |
 | 第三方依赖 | 无 |
 
-## Mac 上验证（M0 + M1 + M2 离线 + 显示设置 + M3 离线，待用户/CI 执行）
+## Mac 上验证（M0 + M1 + M2 离线 + 显示设置 + M3 离线 + M4 离线，待用户/CI 执行）
 
 在仓库根目录运行：
 
@@ -216,12 +242,12 @@ xcodebuild -project JingYi.xcodeproj -scheme JingYi \
 # -destination 'platform=iOS Simulator,name=<iPad 模拟器名称>,OS=<版本>'
 ```
 
-预期结果（**已于 2026-12-27 在 Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器实测**）：
+预期结果（**已于 2026-12-27 在 Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器实测；M3 thinking disabled 修正与 M4 离线阶段尚未经 Codemagic 新构建**）：
 
 - 第 1 步列出 targets：`JingYi`、`JingYiTests` 和 scheme `JingYi`；
 - 第 2 步 `BUILD SUCCEEDED`（Codemagic Xcode 16.4 实测通过）；
-- 第 3 步 `TEST SUCCEEDED`：commit `0f8c40e` 实测全部 254 个测试通过（M0 3 + M1 218 + M2 离线 31 + 修复轮 2）；显示设置功能新增 14 个测试后全仓 268 个，`8b0813f` 首次构建在测试 target 编译失败（`DisplaySettingsTests.swift` 4 处缺少参数标签），`fb41bfc` 修复后 Codemagic 新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）；M3 离线阶段新增 64 个测试、移除旧 `SubtitleStageModelTests` 7 个，全仓 325 个测试方法，`b3681d8`（含 M3）首次构建测试 target 编译失败（`MockLLMClientTests.swift` 2 处 `for await`），`f161152` 第二次构建编译通过、测试运行、2 个失败（多事件 SSE 空行丢失 / Mock 关键词误判）均已修复，`9fac131` 第三次构建日志 `** TEST SUCCEEDED **`（2026-12-28 01:12:59，粘贴片段未含 `Executed` 计数行）；
-- 在 Xcode 中运行 App（iPad 模拟器，Debug）：默认显示双栏字幕舞台（暖纸白/墨绿，横屏左右 60/40、竖屏上下 55/45，左上角「演示模式」）：Mock 引擎依次产出问句 + 两条陈述；问句 final 立即在右栏流式显示「AI 综合回答」卡片（中文 + English answer），最后一条陈述 final 后约 2.2s 右栏出现第二条回答；全屏无按钮/输入/导航；在 Scheme → Run → Arguments 添加 `-showDisplaySettings`（或 `xcrun simctl launch booted com.jingyi.ipad -showDisplaySettings`）可直接打开设置页「显示设置」，调整 0.80–1.60 字号并查看四类文字实时预览（同时影响字幕列与回答列）；Release 构建仍显示占位「静译」画面（Mock 仅在 DEBUG 编译）。双栏布局/回答列/设置页的视觉效果、音频采集与真实引擎均未做人工验收。
+- 第 3 步 `TEST SUCCEEDED`：commit `0f8c40e` 实测全部 254 个测试通过（M0 3 + M1 218 + M2 离线 31 + 修复轮 2）；显示设置功能新增 14 个测试后全仓 268 个，`8b0813f` 首次构建在测试 target 编译失败（`DisplaySettingsTests.swift` 4 处缺少参数标签），`fb41bfc` 修复后 Codemagic 新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）；M3 离线阶段新增 64 个测试、移除旧 `SubtitleStageModelTests` 7 个，全仓 325 个测试方法，`b3681d8`（含 M3）首次构建测试 target 编译失败（`MockLLMClientTests.swift` 2 处 `for await`），`f161152` 第二次构建编译通过、测试运行、2 个失败（多事件 SSE 空行丢失 / Mock 关键词误判）均已修复，`9fac131` 第三次构建日志 `** TEST SUCCEEDED **`（2026-12-28 01:12:59，粘贴片段未含 `Executed` 计数行）；M3 thinking disabled 修正与 M4 离线阶段新增/更新 58 个测试方法，全仓 **383** 个测试方法（79 个 Swift 文件），**Codemagic 新构建结果待验证**；
+- 在 Xcode 中运行 App（iPad 模拟器，Debug）：默认显示双栏字幕舞台（暖纸白/墨绿，横屏左右 60/40、竖屏上下 55/45，左上角「演示模式」）：Mock 引擎依次产出问句 + 两条陈述；问句 final 立即在右栏流式显示回答卡片（中文 + English answer），最后一条陈述 final 后约 2.2s 右栏出现第二条回答；全屏无按钮/输入/导航；在 Scheme → Run → Arguments 添加 `-showDisplaySettings`（或 `xcrun simctl launch booted com.jingyi.ipad -showDisplaySettings`）可直接打开设置页「显示设置」，调整 0.80–1.60 字号并查看四类文字实时预览（同时影响字幕列与回答列）；添加 `-showKnowledgeBase` 可打开设置页「知识库」：通过「导入文件」选择 `JingYiTests/Fixtures/prepared-content.sample.json`（或 Markdown/TXT）、「添加问答」保存快速问答、切换文档启用/删除/清空、「测试检索」输入 `What is the difference between mitosis and meiosis?` 应显示命中 `Mitosis vs. meiosis`（不调用大模型）；之后回到演示舞台，Mock 引擎问句命中 sample 时应显示 `备课资料 · Mitosis vs. meiosis`（`MockLLMClient` 自动模式）；Release 构建仍显示占位「静译」画面（Mock 仅在 DEBUG 编译）。双栏布局/回答列/知识库与设置页的视觉效果、音频采集与真实引擎均未做人工验收。
 
 也可以直接 `open JingYi.xcodeproj`，选择任一 iPad 模拟器后 Cmd+R / Cmd+U。
 
@@ -233,10 +259,11 @@ python .comate/specs/jingyi-m1-pure-logic/verify_static.py     # M1 纯逻辑：
 python .comate/specs/jingyi-m1-rework/verify_static.py         # M1 返工与遗留修复：57 项（含 sentenceKey/KnowledgeID/编码向量/截断预算等）
 python .comate/specs/jingyi-m2-offline-stage/verify_static.py  # M2 离线阶段：34 项（采集-only/Mock DEBUG/协调器无控件舞台/Wire 骨架）
 python .comate/specs/jingyi-display-font-scale/verify_static.py # 显示设置/字号：28 项（共享样式/持久化/设置页/舞台无控件/字号下限）
-python .comate/specs/jingyi-m3-offline-pipeline/verify_static.py # M3 离线阶段：33 项（队列/管线/LLMClient/Mock/协调器/双栏回答列/演示链）
+python .comate/specs/jingyi-m3-offline-pipeline/verify_static.py # M3 离线阶段：34 项（队列/管线/LLMClient+thinking/Mock/协调器/双栏回答列/演示链）
+python .comate/specs/jingyi-m4-offline-retrieval/verify_static.py # M4 离线阶段：33 项（知识库存储/分词/BM25/语义/RRF/预算/来源校验/知识库 UI）
 ```
 
-M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注释/字符串/括号结构扫描、仅允许系统框架 import、无声审计（仅允许 AVFoundation 采集符号与 M3 `LLMClient.swift` 的 `URLSession`，禁止播放/TTS/输出节点/录音文件/Speech/WebSocket/密钥）、无密钥样式字面量、`AnswerPromptBuilder.systemPrompt` 与 docs/05 §2 **逐字比对**、user 模板/指令比对、关键测试方法存在性。M2 校验额外包含：PCM16Chunker/16k 常量、`.playAndRecord` 且无默认扬声器选项、`installTap`+`AVAudioConverter`、中断/路由/挂起恢复、`MockTranslationEngine` 严格 `#if DEBUG`、协调器无交互控件与「演示模式」、`RootView` 仅 DEBUG 显示 Mock 演示、Wire 配置集中且标「待验证」、`tts_results` 不在响应 CodingKeys 中。显示设置校验额外包含：`0.80–1.60`/步进 `0.05`/默认 `1.0`/标签 `≥15pt`、四档快捷档位、`display.fontScale` 读取缺省/非有限/越界 clamp、设置页 Slider/百分比/恢复标准/四类预览、舞台/回答列无任何字号控件且无硬编码 `size: 30/32/26/25`、字号变化自动滚底、DEBUG `-showDisplaySettings` 入口。M3 校验额外包含：`AnswerJobQueue`（question 优先/statement 最多 2/FIFO）、`AnswerPipeline`（单 worker/重试一次同 id 清空正文/401 暂停/取消保留正文/不触碰 captions）、`LLMClient`（配置/请求构造/错误映射/SSE 解码/错误体上限）、`MockLLMClient` 严格 `#if DEBUG` 且覆盖三种标签、`AutoSessionCoordinator`（字幕路径同步无 await/聚合器接入/后台取消恢复）、`LiveCaptionColumn`/`AIAnswerColumn` 共享字号与无控件、`RootView` Mock 演示链、`URLProtocol` 桩测试。**静态校验不等同于 Xcode 编译或 XCTest 运行。**
+M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注释/字符串/括号结构扫描、仅允许系统框架 import、无声审计（仅允许 AVFoundation 采集符号与 M3 `LLMClient.swift` 的 `URLSession`，禁止播放/TTS/输出节点/录音文件/Speech/WebSocket/密钥）、无密钥样式字面量、`AnswerPromptBuilder.systemPrompt` 与 docs/05 §2 **逐字比对**、user 模板/指令比对、关键测试方法存在性。M2 校验额外包含：PCM16Chunker/16k 常量、`.playAndRecord` 且无默认扬声器选项、`installTap`+`AVAudioConverter`、中断/路由/挂起恢复、`MockTranslationEngine` 严格 `#if DEBUG`、协调器无交互控件与「演示模式」、`RootView` 仅 DEBUG 显示 Mock 演示、Wire 配置集中且标「待验证」、`tts_results` 不在响应 CodingKeys 中。显示设置校验额外包含：`0.80–1.60`/步进 `0.05`/默认 `1.0`/标签 `≥15pt`、四档快捷档位、`display.fontScale` 读取缺省/非有限/越界 clamp、设置页 Slider/百分比/恢复标准/四类预览、舞台/回答列无任何字号控件且无硬编码 `size: 30/32/26/25`、字号变化自动滚底、DEBUG `-showDisplaySettings` 入口。M3 校验额外包含：`AnswerJobQueue`（question 优先/statement 最多 2/FIFO）、`AnswerPipeline`（单 worker/重试一次同 id 清空正文/401 暂停/取消保留正文/不触碰 captions）、`LLMClient`（配置/请求构造/thinking disabled/错误映射/SSE 解码/错误体上限）、`MockLLMClient` 严格 `#if DEBUG` 且覆盖三种标签、`AutoSessionCoordinator`（字幕路径同步无 await/聚合器接入/后台取消恢复）、`LiveCaptionColumn`/`AIAnswerColumn` 共享字号与无控件、`RootView` Mock 演示链、`URLProtocol` 桩测试。M4 校验额外包含：`KnowledgeStore`（`documents.json` 原子持久化/导入/重复覆盖/快速添加校验/启停/删除/清空/事务化）、`KnowledgeTokenizer`（NLTokenizer/停用词/复数/CJK bigram）、`BM25Index`（字段权重/k1/b/idf/top 12/稳定排序）、`SemanticIndex`（NLEmbedding 可用性与不可用回退/cosine/0.15 阈值）、`PreparedRetriever`（RRF/top 8/1500+6000 预算/promptID/稳定可复现）、`KnowledgeHit.renderedText` 与 builder 接入、pipeline 检索与来源校验、知识库三个设置视图、`RootView` `-showKnowledgeBase` 与演示候选注入、运行态仍无控件。**静态校验不等同于 Xcode 编译或 XCTest 运行。**
 
 ### 安装到 iPad 真机（M5 完成设置向导后才有实际功能）
 
@@ -266,8 +293,9 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 5. **统一 context 规则**：按用户 2026-12-27 返工指令，总 context 最多 4 条且包含 pending（覆盖 v1.2 docs/02 §5.4 与 docs/05 §3.4 的「4 条更早 final + pending」旧表述）；未修改规格原文，详见 `.comate/specs/jingyi-m1-rework/doc.md`。
 6. **M2 离线已完成真实编译与全量单测；真机/真实接口待验证**：`AudioCaptureService`/`MicrophonePermission` 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过，但未经真机运行（`AVAudioApplication` 权限、`.playAndRecord` 路由、inputFormat、`AVAudioConverter` 重采样、tap 拷贝、中断/路由/mediaServicesReset、后台挂起恢复均待验证）；`MockTranslationEngine` 与临时舞台单元测试已通过，但未在模拟器做人工视觉验收；`XunfeiWireModels` 的请求参数（`en_us`/`mandarin`/`ist_ed_open`/`from=en,to=cn`/`tts` 是否必传）与响应 JSON 结构、`sentenceKey` 的 `sn`/`seq` 假设全部**待真实控制台文档 + 真实脱敏 fixture 验证**，本轮未接真实讯飞接口。
 7. **字幕文字大小（显示设置）已通过真实构建与全量单测，人工视觉验收待做**：`DisplayStyle`/`DisplaySettingsStore`/`DisplaySettingsView` 与舞台接入已完成，14 个新测试（当时全仓 268）与 5 个静态校验脚本通过（28/34/57/22/50）。`8b0813f` 首次 Codemagic 构建（Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）中 App target 编译通过（0 错误 0 警告），`JingYiTests` 因 `DisplaySettingsTests.swift` 4 处 `cleanUp(defaults, suiteName)` 缺少参数标签编译失败（`TEST FAILED`，测试未运行）；修复为无标签第二参数并加静态防回归断言后（commit `fb41bfc`），新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行，当时静态发现 268 个测试方法）。设置页与舞台在 0.80–1.60 下的实际视觉/自动换行/滚底仍未做人工验收；当前 DEBUG 通过启动参数 `-showDisplaySettings` 进入设置页，M5 再接入设置首页与隐藏手势。M3 起 `AIAnswerColumn` 已复用同一 `DisplayStyle` 与 `DisplaySettingsStore.fontScale`。
-8. **M3 离线阶段已实现并通过真实构建与全量单测**：`AnswerJobQueue`/`AnswerPipeline`（单 worker、question 优先、statement 最多 2、不抢占、重试一次复用同 id、401 暂停、后台取消保留正文/不重放）、`LLMClient`（真实 SSE 解析，`URLSession` 仅存在于 `LLMClient.swift`）、`MockLLMClient`（`#if DEBUG`，覆盖 prepared/mixed/general）、`AutoSessionCoordinator`（接入 `ParagraphAggregator`，字幕路径同步无 await）、`LiveCaptionColumn`/`AIAnswerColumn` 双栏 UI（无控件、共享字号、来源标签/`（已暂停）`/错误行）与 DEBUG Mock 演示链已完成；新增 64 个测试、移除旧舞台测试 7 个，全仓 325 个测试方法；6 个静态校验脚本全部通过（M3 33 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。`b3681d8`（含 M3 `78b27e6`）首次 Codemagic 构建（Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）测试 target 因 `MockLLMClientTests.swift:150/171` `for await` 未写 `try await` 编译失败（`TEST FAILED`，测试未运行）；`f161152` 第二次构建编译通过、测试运行，2 个失败（`LLMClientTests.testStreamingSSEWithStubProtocol` 多事件 SSE 空行丢失；`MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral` 候选资料关键词误判），均已修复（逐字节 CR/LF/CRLF 切行保留空行替代 `AsyncLineSequence`；Mock 关键词只匹配目标英文 `targetEnglish(in:)`；EOF 测试改两事件固件）；`9fac131` 第三次构建（2026-12-28 01:12:59，用户提供日志片段）日志 **`** TEST SUCCEEDED **`**（`Testing started completed`，55.008 秒；粘贴片段未含 `Executed` 计数行，静态发现 325 个测试方法）；**未接真实 DeepSeek Key/接口**，`OpenAICompatibleLLMClient` 仅经 `URLProtocol` 桩测试，真实 DeepSeek 流式请求、测试连接、401/402/429 真实行为待验证；M3 无备课候选，所有回答均为 `AI 综合回答`（`prepared`/`mixed` 仅由 Mock 与单元测试覆盖，真实检索与来源标题映射在 M4）；双栏舞台/回答列/设置页的模拟器人工视觉验收未做。
-9. **服务商默认配置更新（2026-12-28，用户提供外部文档）**：DeepSeek 官方 2026-12-27 文档把模型改为 `deepseek-flash`（默认）与 `deepseek-v4-pro`，Base URL 仍为 `https://api.deepseek.com`；`LLMConfiguration.defaultModel` 已从过时的 `deepseek-chat` 改为 `deepseek-flash`，新增 `LLMConfiguration.proModel = "deepseek-v4-pro"`（M5 设置页可选，本轮无 UI），相关单测与静态校验断言同步更新。讯飞当前产品页为**同声传译 V2.0**：`XunfeiWireModels` / `XunfeiAuth` 注释与 M2 静态校验已标注「V1 占位、禁止直接用于真实 adapter；真实 adapter 前必须按控制台 V2.0 文档重写 endpoint/serviceId/鉴权/参数/响应字段」；现有 V1 占位配置值与合成测试保持不变。**未修改冻结的 v1.2 规格原文**（其中仍写 `deepseek-chat` 与 V1 描述），本次覆盖决定记录于此及 `.comate/specs/jingyi-provider-defaults-update/`；未接真实 DeepSeek/讯飞；含本次改动的 `9fac131` Codemagic 构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）。
+8. **M3 离线阶段已实现并通过真实构建与全量单测**：`AnswerJobQueue`/`AnswerPipeline`（单 worker、question 优先、statement 最多 2、不抢占、重试一次复用同 id、401 暂停、后台取消保留正文/不重放）、`LLMClient`（真实 SSE 解析，`URLSession` 仅存在于 `LLMClient.swift`）、`MockLLMClient`（`#if DEBUG`，覆盖 prepared/mixed/general）、`AutoSessionCoordinator`（接入 `ParagraphAggregator`，字幕路径同步无 await）、`LiveCaptionColumn`/`AIAnswerColumn` 双栏 UI（无控件、共享字号、来源标签/`（已暂停）`/错误行）与 DEBUG Mock 演示链已完成；新增 64 个测试、移除旧舞台测试 7 个，全仓 325 个测试方法（M4 后全仓 383）；静态校验脚本全部通过（当前 M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。`b3681d8`（含 M3 `78b27e6`）首次 Codemagic 构建（Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）测试 target 因 `MockLLMClientTests.swift:150/171` `for await` 未写 `try await` 编译失败（`TEST FAILED`，测试未运行）；`f161152` 第二次构建编译通过、测试运行，2 个失败（`LLMClientTests.testStreamingSSEWithStubProtocol` 多事件 SSE 空行丢失；`MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral` 候选资料关键词误判），均已修复（逐字节 CR/LF/CRLF 切行保留空行替代 `AsyncLineSequence`；Mock 关键词只匹配目标英文 `targetEnglish(in:)`；EOF 测试改两事件固件）；`9fac131` 第三次构建（2026-12-28 01:12:59，用户提供日志片段）日志 **`** TEST SUCCEEDED **`**（`Testing started completed`，55.008 秒；粘贴片段未含 `Executed` 计数行，静态发现 325 个测试方法）；**未接真实 DeepSeek Key/接口**，`OpenAICompatibleLLMClient` 仅经 `URLProtocol` 桩测试，真实 DeepSeek 流式请求、测试连接、401/402/429 真实行为待验证；M3 当时无备课候选，所有回答均为 `AI 综合回答`（`prepared`/`mixed` 由 Mock 与单元测试覆盖；真实检索与来源标题映射在 M4 离线阶段已实现）；双栏舞台/回答列/设置页的模拟器人工视觉验收未做。
+9. **服务商默认配置更新（2026-12-28，用户提供外部文档）**：DeepSeek 官方 2026-12-27 文档把模型改为 `deepseek-flash`（默认）与 `deepseek-v4-pro`，Base URL 仍为 `https://api.deepseek.com`；`LLMConfiguration.defaultModel` 已从过时的 `deepseek-chat` 改为 `deepseek-flash`，新增 `LLMConfiguration.proModel = "deepseek-v4-pro"`（M5 设置页可选，本轮无 UI），相关单测与静态校验断言同步更新。**M3 修正（2026-12-28）**：DeepSeek 官方当前默认开启 thinking（effort=high），`LLMRequestBuilder` 仅对 `deepseek-flash` / `deepseek-v4-pro` 发送 `"thinking": {"type":"disabled"}`，其他 OpenAI 兼容模型不发送该字段，`LLMClientTests` 增加矩阵测试；覆盖冻结 v1.2 docs/03（原文未改）。讯飞当前产品页为**同声传译 V2.0**：`XunfeiWireModels` / `XunfeiAuth` 注释与 M2 静态校验已标注「V1 占位、禁止直接用于真实 adapter；真实 adapter 前必须按控制台 V2.0 文档重写 endpoint/serviceId/鉴权/参数/响应字段」；现有 V1 占位配置值与合成测试保持不变。**未修改冻结的 v1.2 规格原文**（其中仍写 `deepseek-chat`、无 thinking 字段与 V1 描述），本次覆盖决定记录于此及 `.comate/specs/jingyi-provider-defaults-update/`、`.comate/specs/jingyi-m4-offline-retrieval/`；未接真实 DeepSeek/讯飞；含本次改动的 `9fac131` Codemagic 构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）；thinking disabled 与 M4 新构建结果待验证。
+10. **M4 离线阶段（2026-12-28）已实现、静态校验通过；Codemagic 新构建待验证**：`KnowledgeStore`（`documents.json` 原子持久化、导入 JSON/Markdown/TXT、重复 stableID 确认覆盖、快速添加问答、启用/禁用、删除、清空、事务化重建）、`KnowledgeTokenizer`、`BM25Index`、`SemanticIndex`（`NLEmbedding.sentenceEmbedding(for: .english)` 可用则用，不可用退回纯 BM25）、`PreparedRetriever`（RRF、top 8、1500/6000 预算、promptID P1…P8、可复现）、`AnswerPipeline` 接入检索与来源校验、`KnowledgeBaseView`/`QuickAddQAView`/`KnowledgeRetrievalTestView`、DEBUG `RootView` `-showKnowledgeBase` 与演示候选注入已完成；全仓 383 个测试方法、79 个 Swift 文件；7 个静态校验脚本全部通过（M4 33 / M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。sample 查询命中 `bio-q12`、half-covered 命中 `half-q1` 均由单元测试覆盖。**未做人工视觉验收**（知识库界面、测试检索、双栏舞台）；`NLEmbedding` 在模拟器/真机可用性与语义召回质量未验证；索引同步重建（不显示 `正在建立语义索引…`、不持久化 embedding 缓存）；真实 DeepSeek 端到端与真实讯飞仍待验证；**Codemagic 新构建结果待验证**（等待用户手动触发并回传含 `Executed … tests` 与 `TEST SUCCEEDED` 的日志）。
 
 ## 规格已确认决策（v1.2 README §9）
 
@@ -278,6 +306,7 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 | R5 | 切后台时取消未开始任务和当前 streaming 回答；保留已显示正文并标 `.cancelled`，UI 显示小号 `（已暂停）`；回前台不补发/不重放旧任务 |
 | R8 | 不自动清空 Keychain；首次设置向导发现残留旧密钥时显式让用户选择「使用旧凭证」或「清除重填」；设置页始终有「清除全部密钥」 |
 | 补充（2026-12-28） | 用户提供外部文档变更：DeepSeek 默认模型改为 `deepseek-flash`（可选 `deepseek-v4-pro`，Base URL 仍为 `https://api.deepseek.com`）；讯飞当前产品页为**同声传译 V2.0**，真实 adapter 前必须以控制台 V2.0 文档为准、禁止照抄 V1 占位。未修改 v1.2 规格原文，详见 `.comate/specs/jingyi-provider-defaults-update/` |
+| 补充（2026-12-28，M3 thinking / M4 离线） | 用户指示：DeepSeek 官方当前默认开启 thinking（effort=high），对 `deepseek-flash` / `deepseek-v4-pro` 请求体顶层发送 `"thinking": {"type":"disabled"}`，其他 OpenAI 兼容模型不发送该字段（覆盖 v1.2 docs/03 请求体示例，冻结原文未改）。M4 离线实现按 docs/04、docs/05：索引同步重建、不持久化 embedding 缓存（不显示 `正在建立语义索引…`，仅 `索引完成` / `语义索引不可用，使用关键词检索`）；`KnowledgeHit.renderedText` 用于 1500/6000 字符预算；`NLEmbedding` 不可用时退回纯 BM25。详见 `.comate/specs/jingyi-m4-offline-retrieval/` |
 
 ### 后续里程碑的硬要求
 
@@ -303,8 +332,8 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 | M0 | 文档踏勘、工程骨架、空测试、静态校验、README | 已完成真实编译与全量单测 |
 | M1 | 领域模型 + 纯逻辑模块 + 全部单元测试（含 AnswerTagParser 来源校验/降级、half-covered 夹具解析、SSE、XunfeiAuth、XunfeiResultAssembler、KnowledgeImporter、PromptBuilder） | **已完成真实编译与全量单测**（Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器，254/254 `TEST SUCCEEDED`，commit `0f8c40e`） |
 | M2 | 麦克风采集 + 讯飞 adapter + Mock 引擎 + 临时字幕 UI；无声审计开始 | **离线阶段已完成真实编译与全量单测**：AudioCaptureService / MockTranslationEngine / 临时字幕舞台 / XunfeiWireModels 骨架（254/254 `TEST SUCCEEDED`）；**真机音频与真实讯飞接口待验证**；真实讯飞 adapter 与真实接口验证未开始 |
-| M3 | 段落聚合接入 + 回答队列 + LLM 客户端 + 回答 UI | **离线阶段已完成真实编译与全量单测**（全仓 325 测试方法；6 个静态脚本 33/34/28/57/22/50；`b3681d8` 测试 target 编译失败 → `f161152` 编译通过、2 个测试失败 → `9fac131` 日志 `** TEST SUCCEEDED **`，粘贴片段未含 `Executed` 计数行）：AnswerJobQueue/AnswerPipeline、LLMClient（真实 SSE）+ MockLLMClient、AutoSessionCoordinator（聚合器接入）、LiveCaptionColumn/AIAnswerColumn 双栏 + 来源标签 + `（已暂停）`、Mock 演示链；**真实 DeepSeek 测试连接、真实讯飞、真机音频、人工视觉验收待验证** |
-| M4 | 备课知识库导入/索引/混合检索 + 三种来源标签 + 测试检索 | 未开始 |
+| M3 | 段落聚合接入 + 回答队列 + LLM 客户端 + 回答 UI | **离线阶段已完成真实编译与全量单测**（全仓 325 测试方法，M4 后 383；静态脚本 M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50；`b3681d8` 测试 target 编译失败 → `f161152` 编译通过、2 个测试失败 → `9fac131` 日志 `** TEST SUCCEEDED **`，粘贴片段未含 `Executed` 计数行）：AnswerJobQueue/AnswerPipeline、LLMClient（真实 SSE + thinking disabled 修正）+ MockLLMClient、AutoSessionCoordinator（聚合器接入）、LiveCaptionColumn/AIAnswerColumn 双栏 + 来源标签 + `（已暂停）`、Mock 演示链；**真实 DeepSeek 测试连接、真实讯飞、真机音频、人工视觉验收待验证** |
+| M4 | 备课知识库导入/索引/混合检索 + 三种来源标签 + 测试检索 | **离线阶段已实现、静态校验通过（全仓 383 测试方法；7 个静态脚本 M4 33 / M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）；Codemagic 新构建结果待验证**：KnowledgeStore（持久化/导入/快速添加/启停/删除/清空）、KnowledgeTokenizer、BM25Index、SemanticIndex（NLEmbedding 可用则用/不可用退回 BM25）、PreparedRetriever（RRF/top 8/1500+6000/promptID）、AnswerPipeline 检索与来源校验、KnowledgeBaseView/QuickAddQAView/KnowledgeRetrievalTestView、DEBUG `-showKnowledgeBase`；**真实 DeepSeek 接口/Key（含 thinking disabled 真实行为）、真实讯飞 V2.0、真机音频、知识库/设置页/双栏舞台人工视觉验收、NLEmbedding 实际召回待验证** |
 | M5 | 设置向导、Keychain、自动运行、全屏、生命周期、重试、隐藏手势、DEBUG 演示模式 | 未开始 |
 | M6 | 加固、图标、隐私清单复核、验证记录、真机验收 | 未开始 |
 

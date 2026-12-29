@@ -315,14 +315,11 @@ final class SSEDecoderTests: XCTestCase {
     // MARK: - Usage
 
     func testUsageParsingIncludesPromptCacheHitTokens() {
-        let raw = """
-        data: {"choices":[{"delta":{"content":"Hi"}}]}
-
-        data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4,"prompt_cache_hit_tokens":7}}
-
-        data: [DONE]
-
-        """
+        // 显式拼接 "\n\n"：多行字符串字面量会吃掉结束定界符前的最后一个换行，
+        // 导致 [DONE] 后没有空行终止，done 被推迟到 finish()。
+        let raw = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n"
+            + "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4,\"prompt_cache_hit_tokens\":7}}\n\n"
+            + "data: [DONE]\n\n"
         let result = run(raw, chunkSize: 1000)
         XCTAssertEqual(
             result.events,

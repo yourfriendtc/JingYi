@@ -73,7 +73,7 @@
     - 13.2: `FakeLLMClient` 支持可选 usage 与 streamEvents（默认 nil 不影响旧测试）
     - 13.3: 新建 `AnswerMetricsTests`：首字延迟计时、检索信息、缓存命中标记、失败/取消、汇总平均/中位/命中率/token、JSONL 重载、空状态汇总
 
-- [ ] Task 14: 静态校验、README 与提交推送
+- [x] Task 14: 静态校验、README 与提交推送
     - 14.1: 按实现更新 m3/m4/m5/runtime-echo static token（保持语义检查不弱化）
     - 14.2: 新增 `jingyi-interview-mode-insights/verify_static.py` 覆盖五项功能与测试方法
     - 14.3: 运行全部静态校验通过，确认既有功能（completed 展示/字号/布局/第一人称/回声/退出/增益）保持

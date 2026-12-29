@@ -33,25 +33,41 @@ struct RuntimeExitConfirmationOverlay: View {
                     .font(.body)
                     .foregroundStyle(DisplayStyle.ink.opacity(0.7))
                     .multilineTextAlignment(.center)
-                HStack(spacing: 20) {
-                    Button("继续字幕") {
-                        onContinue()
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 20) {
+                        actionButtons
                     }
-                    .buttonStyle(.bordered)
-                    Button("退出并进入设置") {
-                        onExit()
+                    VStack(spacing: 12) {
+                        actionButtons
                     }
-                    .buttonStyle(.borderedProminent)
-                    Button("退出程序") {
-                        onTerminate()
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.red)
                 }
             }
             .padding(32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        Button("继续字幕") {
+            onContinue()
+        }
+        .buttonStyle(.bordered)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        Button("退出并进入设置") {
+            onExit()
+        }
+        .buttonStyle(.borderedProminent)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        Button("退出程序") {
+            onTerminate()
+        }
+        .buttonStyle(.bordered)
+        .tint(.red)
+        .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
     }
 }

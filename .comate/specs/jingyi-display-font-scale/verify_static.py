@@ -356,8 +356,8 @@ check(
     "let coordinator: AutoSessionCoordinator" in view_file
     and "let displaySettings: DisplaySettingsStore" in view_file
     and "let scale = displaySettings.fontScale" in view_file
-    and "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale)" in view_file
-    and "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale)" in view_file
+    and "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale, compact: compact)" in view_file
+    and "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)" in view_file
     and all(token in view_file for token in (
         "DisplayStyle.paper",
         "DisplayStyle.ink",

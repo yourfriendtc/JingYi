@@ -235,8 +235,13 @@ check(
 )
 ui_import_files = [p.relative_to(ROOT).as_posix() for p in app_files if "import UIKit" in read(p)]
 check(
-    "UIKit imported only by LifecycleSupport and RuntimeExitGestureView",
-    set(ui_import_files) <= {"JingYi/App/LifecycleSupport.swift", "JingYi/UI/Runtime/RuntimeExitGestureView.swift"},
+    "UIKit imported only by LifecycleSupport, RuntimeExitGestureView, SubtitleStageView and StagePreviewView (device idiom for iPhone layout)",
+    set(ui_import_files) <= {
+        "JingYi/App/LifecycleSupport.swift",
+        "JingYi/UI/Runtime/RuntimeExitGestureView.swift",
+        "JingYi/UI/Runtime/SubtitleStageView.swift",
+        "JingYi/UI/Setup/StagePreviewView.swift",
+    },
     repr(ui_import_files),
 )
 ui_application_files = [p.relative_to(ROOT).as_posix() for p in app_files if "UIApplication" in read(p)]
@@ -650,11 +655,14 @@ check(
 )
 preview_file = read(ROOT / "JingYi/UI/Setup/StagePreviewView.swift")
 check(
-    "StagePreviewView: fixed sample captions/answers using runtime columns, no network/LLM",
+    "StagePreviewView: fixed sample captions/answers using runtime columns, StageLayout, no network/LLM",
     all(token in preview_file for token in (
         "struct StagePreviewView: View",
-        "LiveCaptionColumn(captions: sampleCaptions, scale: scale)",
-        "AIAnswerColumn(answers: sampleAnswers, scale: scale)",
+        "LiveCaptionColumn(captions: sampleCaptions, scale: scale, compact: compact)",
+        "AIAnswerColumn(answers: sampleAnswers, scale: scale, compact: compact)",
+        "StageLayout.axis(",
+        "StageLayout.captionExtent(total: Double(geometry.size.width))",
+        "StageLayout.captionExtent(total: Double(geometry.size.height))",
         "DisplayStyle.paper",
         "全屏字幕预览",
     ))
@@ -764,7 +772,7 @@ check(
     repr(found_stage_ui),
 )
 check(
-    "SubtitleStageView: visible 44pt exit button + confirmation + full-screen backup gesture + hidden system UI + coordinator.start()",
+    "SubtitleStageView: visible 44pt exit button + confirmation + full-screen backup gesture + StageLayout iPhone compact safe area + hidden system UI + coordinator.start()",
     all(token in stage_file for token in (
         "let coordinator: AutoSessionCoordinator",
         "let displaySettings: DisplaySettingsStore",
@@ -781,18 +789,24 @@ check(
         "onExitRequested()",
         "onTerminate:",
         "onTerminateRequested()",
-        "geometry.size.width * 0.45",
-        "geometry.size.height * 0.45",
+        "import UIKit",
+        "UIDevice.current.userInterfaceIdiom == .phone",
+        "geometry.safeAreaInsets",
+        "StageLayout.axis(",
+        "StageLayout.captionExtent(total: Double(contentWidth))",
+        "StageLayout.captionExtent(total: Double(contentHeight))",
+        "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale, compact: compact)",
+        "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)",
         ".statusBarHidden(true)",
         ".persistentSystemOverlays(.hidden)",
         "await coordinator.start()",
         'Text("演示模式")',
     ))
-    and all(token not in stage_file for token in ("size: 30", "size: 32", "size: 26", "size: 25")),
+    and all(token not in stage_file for token in ("size: 30", "size: 32", "size: 26", "size: 25", "geometry.size.width * 0.45", "geometry.size.height * 0.45")),
 )
 gesture_view = read(ROOT / "JingYi/UI/Runtime/RuntimeExitGestureView.swift")
 check(
-    "RuntimeExitGestureView: full-screen four-finger 2.5s backup + confirmation overlay (暂停字幕并进入设置？/继续字幕/退出并进入设置)",
+    "RuntimeExitGestureView: full-screen four-finger 2.5s backup + confirmation overlay (暂停字幕并进入设置？/继续字幕/退出并进入设置) with ViewThatFits and 44pt buttons",
     all(token in gesture_view for token in (
         "struct RuntimeExitGestureView: View",
         "FourFingerLongPressView",
@@ -809,7 +823,10 @@ check(
         "onExit()",
         "onTerminate()",
         "onTrigger()",
+        "ViewThatFits(in: .horizontal)",
+        "frame(minWidth: 44, minHeight: 44)",
     ))
+    and gesture_view.count("frame(minWidth: 44, minHeight: 44)") >= 3
     and "width: 64" not in gesture_view
     and "height: 64" not in gesture_view
     and "URLSession" not in gesture_view,

@@ -9,6 +9,11 @@ import SwiftUI
 struct AIAnswerColumn: View {
     let answers: [AIAnswer]
     let scale: Double
+    var compact: Bool = false
+
+    private var horizontalPadding: CGFloat { compact ? 18 : 36 }
+    private var topPadding: CGFloat { compact ? 52 : 64 }
+    private var bottomPadding: CGFloat { compact ? 24 : 56 }
 
     private var latestAnswer: AIAnswer? {
         answers.last(where: AnswerPresentation.isVisible)
@@ -23,9 +28,9 @@ struct AIAnswerColumn: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 36)
-            .padding(.top, 64)
-            .padding(.bottom, 56)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.top, topPadding)
+            .padding(.bottom, bottomPadding)
         }
         .id(latestAnswer?.id)
     }

@@ -415,7 +415,8 @@ check(
 check(
     "existing display/font/layout/exit/first-person/echo features remain in place",
     "scaledFontSize" in read(ROOT / "JingYi/UI/Display/DisplayStyle.swift")
-    and "0.45" in read(ROOT / "JingYi/UI/Runtime/SubtitleStageView.swift")
+    and "0.45" in read(ROOT / "JingYi/UI/Display/StageLayout.swift")
+    and "StageLayout.captionExtent" in read(ROOT / "JingYi/UI/Runtime/SubtitleStageView.swift")
     and "firstPersonChinese" in read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift")
     and "isAnswerEcho" in coordinator
     and "退出程序" in settings

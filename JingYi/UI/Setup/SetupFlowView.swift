@@ -138,6 +138,8 @@ struct SetupFlowView: View {
                 Button("上一步") {
                     model.goBackSetup()
                 }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
             Spacer()
             switch step {
@@ -145,17 +147,23 @@ struct SetupFlowView: View {
                 Button("开始设置") {
                     Task { await model.advanceSetup() }
                 }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             case .recoveredCredentials:
                 EmptyView()
             case .permissionsAndReady:
                 Button("开始全自动字幕") {
                     Task { await model.advanceSetup() }
                 }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
                 .disabled(!model.canAdvanceSetup)
             default:
                 Button("下一步") {
                     Task { await model.advanceSetup() }
                 }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
                 .disabled(!model.canAdvanceSetup)
             }
         }

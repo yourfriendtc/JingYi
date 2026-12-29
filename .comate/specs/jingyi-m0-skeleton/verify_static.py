@@ -148,7 +148,7 @@ check("pbxproj declares both product types", "com.apple.product-type.application
 
 # settings
 device_family_values = re.findall(r"TARGETED_DEVICE_FAMILY = ([^;]+);", pbx)
-check("TARGETED_DEVICE_FAMILY is 2 on all four target configs", len(device_family_values) == 4 and all(v.strip() == "2" for v in device_family_values), repr(device_family_values))
+check("TARGETED_DEVICE_FAMILY is 1,2 on all four target configs", len(device_family_values) == 4 and all(v.strip().strip('"') == "1,2" for v in device_family_values), repr(device_family_values))
 deploy_values = re.findall(r"IPHONEOS_DEPLOYMENT_TARGET = ([^;]+);", pbx)
 check("IPHONEOS_DEPLOYMENT_TARGET is 17.0 everywhere", len(deploy_values) >= 4 and all(v.strip() == "17.0" for v in deploy_values), repr(deploy_values))
 swift_values = re.findall(r"SWIFT_VERSION = ([^;]+);", pbx)
@@ -157,6 +157,7 @@ check("SUPPORTS_MACCATALYST = NO for app configs", len(re.findall(r"SUPPORTS_MAC
 check("microphone usage description present", "INFOPLIST_KEY_NSMicrophoneUsageDescription = \"静译需要使用麦克风，将英文讲话实时转为屏幕字幕。不会保存录音，也不会播放声音。\";" in pbx)
 check("UIRequiresFullScreen = YES present", "INFOPLIST_KEY_UIRequiresFullScreen = YES;" in pbx)
 check("iPad portrait + landscape orientations set", pbx.count("INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = \"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\";") == 2)
+check("iPhone/base portrait + landscape orientations set without upside-down", pbx.count("INFOPLIST_KEY_UISupportedInterfaceOrientations = \"UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight\";") == 2 and "UIInterfaceOrientationPortraitUpsideDown" not in pbx)
 check("app bundle id is com.jingyi.ipad", pbx.count("PRODUCT_BUNDLE_IDENTIFIER = com.jingyi.ipad;") == 2)
 check("test bundle id is com.jingyi.ipad.tests", pbx.count("PRODUCT_BUNDLE_IDENTIFIER = com.jingyi.ipad.tests;") == 2)
 check("TEST_HOST configured with host app", pbx.count("TEST_HOST = \"$(BUILT_PRODUCTS_DIR)/JingYi.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/JingYi\";") == 2)

@@ -53,6 +53,8 @@ struct DisplaySettingsView: View {
                             .buttonStyle(.bordered)
                             .tint(DisplayStyle.ink.opacity(store.fontScale == preset.scale ? 1.0 : 0.55))
                             .fontWeight(store.fontScale == preset.scale ? .semibold : .regular)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                     }
                     .padding(.vertical, 4)

@@ -6,6 +6,11 @@ import SwiftUI
 struct LiveCaptionColumn: View {
     let captions: [CaptionSegment]
     let scale: Double
+    var compact: Bool = false
+
+    private var horizontalPadding: CGFloat { compact ? 20 : 44 }
+    private var topPadding: CGFloat { compact ? 52 : 64 }
+    private var bottomPadding: CGFloat { compact ? 16 : 56 }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -19,9 +24,9 @@ struct LiveCaptionColumn: View {
                         .id("caption-bottom-anchor")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 44)
-                .padding(.top, 64)
-                .padding(.bottom, 56)
+                .padding(.horizontal, horizontalPadding)
+                .padding(.top, topPadding)
+                .padding(.bottom, bottomPadding)
             }
             .scrollDisabled(true)
             .onChange(of: captions.last?.updatedAt) { _, _ in

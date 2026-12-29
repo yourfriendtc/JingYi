@@ -39,9 +39,29 @@ workflows:
             -derivedDataPath DerivedData \
             -resultBundlePath TestResults.xcresult \
             test 2>&1 | tee ci-logs/test.log
+      - name: Run unit tests on iPhone Simulator
+        script: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available --json | jq -r '[.devices[][] | select(.isAvailable == true) | select(.name | test("^iPhone"))][0].udid // empty')
+          if [ -z "$UDID" ]; then
+            echo "No available iPhone simulator found"
+            exit 1
+          fi
+          echo "Using iPhone simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          rm -rf TestResults-iPhone.xcresult
+          xcodebuild \
+            -project JingYi.xcodeproj \
+            -scheme JingYi \
+            -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath DerivedData-iPhone \
+            -resultBundlePath TestResults-iPhone.xcresult \
+            test 2>&1 | tee ci-logs/iphone-test.log
     artifacts:
       - ci-logs/*.log
       - TestResults.xcresult
+      - TestResults-iPhone.xcresult
 
   xunfei-v2-live-smoke:
     name: Xunfei V2 Live Smoke
@@ -250,6 +270,50 @@ workflows:
           ls -lh "$IPA_PATH"
           stat -f "IPA_SIZE_BYTES=%z" "$IPA_PATH" || stat -c "IPA_SIZE_BYTES=%s" "$IPA_PATH"
           unzip -l JingYi-unsigned.ipa | head -20
+      - name: Verify Info.plist device families and architectures
+        script: |
+          set -euo pipefail
+          APP_PATH="DerivedData-unsigned/Build/Products/Release-iphoneos/JingYi.app"
+          PLIST="$APP_PATH/Info.plist"
+          if [ ! -f "$PLIST" ]; then
+            echo "Info.plist not found: $PLIST"
+            exit 1
+          fi
+          {
+            echo "=== UIDeviceFamily ==="
+            /usr/libexec/PlistBuddy -c "Print :UIDeviceFamily" "$PLIST"
+            echo "=== UISupportedInterfaceOrientations ==="
+            /usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations" "$PLIST"
+            echo "=== UISupportedInterfaceOrientations~ipad ==="
+            /usr/libexec/PlistBuddy -c "Print :UISupportedInterfaceOrientations~ipad" "$PLIST"
+            echo "=== lipo -info ==="
+            lipo -info "$APP_PATH/JingYi"
+          } | tee ci-logs/ios-unsigned-ipa-verify.log
+          FAMILY0=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily:0" "$PLIST" | tr -d '[:space:]')
+          FAMILY1=$(/usr/libexec/PlistBuddy -c "Print :UIDeviceFamily:1" "$PLIST" | tr -d '[:space:]')
+          if [ "$FAMILY0" != "1" ] || [ "$FAMILY1" != "2" ]; then
+            echo "UIDeviceFamily must contain 1 and 2, got [$FAMILY0, $FAMILY1]"
+            exit 1
+          fi
+          for KEY in "UISupportedInterfaceOrientations" "UISupportedInterfaceOrientations~ipad"; do
+            ORIENTATIONS=$(/usr/libexec/PlistBuddy -c "Print :$KEY" "$PLIST")
+            for NEED in "UIInterfaceOrientationPortrait" "UIInterfaceOrientationLandscapeLeft" "UIInterfaceOrientationLandscapeRight"; do
+              if ! echo "$ORIENTATIONS" | grep -q "$NEED"; then
+                echo "Missing $NEED in $KEY"
+                exit 1
+              fi
+            done
+            if echo "$ORIENTATIONS" | grep -q "UIInterfaceOrientationPortraitUpsideDown"; then
+              echo "Unexpected upside-down orientation in $KEY"
+              exit 1
+            fi
+          done
+          if ! lipo -info "$APP_PATH/JingYi" | grep -q "arm64"; then
+            echo "App binary is missing arm64"
+            exit 1
+          fi
+          echo "VERIFIED: UIDeviceFamily contains 1 and 2; orientations exclude upside-down; binary contains arm64"
     artifacts:
       - JingYi-unsigned.ipa
       - ci-logs/ios-unsigned-ipa-build.log
+      - ci-logs/ios-unsigned-ipa-verify.log

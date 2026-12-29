@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 struct StagePreviewView: View {
@@ -32,27 +33,33 @@ struct StagePreviewView: View {
 
     var body: some View {
         let scale = displaySettings.fontScale
+        let compact = UIDevice.current.userInterfaceIdiom == .phone
         GeometryReader { geometry in
-            let isLandscape = geometry.size.width >= geometry.size.height
+            let axis = StageLayout.axis(
+                width: Double(geometry.size.width),
+                height: Double(geometry.size.height),
+                isPhone: compact
+            )
             Group {
-                if isLandscape {
+                switch axis {
+                case .sideBySide:
                     HStack(alignment: .top, spacing: 0) {
-                        LiveCaptionColumn(captions: sampleCaptions, scale: scale)
-                            .frame(width: geometry.size.width * 0.6)
+                        LiveCaptionColumn(captions: sampleCaptions, scale: scale, compact: compact)
+                            .frame(width: CGFloat(StageLayout.captionExtent(total: Double(geometry.size.width))))
                         Rectangle()
                             .fill(DisplayStyle.ink.opacity(0.08))
                             .frame(width: 1)
-                        AIAnswerColumn(answers: sampleAnswers, scale: scale)
+                        AIAnswerColumn(answers: sampleAnswers, scale: scale, compact: compact)
                             .frame(maxWidth: .infinity)
                     }
-                } else {
+                case .stacked:
                     VStack(alignment: .leading, spacing: 0) {
-                        LiveCaptionColumn(captions: sampleCaptions, scale: scale)
-                            .frame(height: geometry.size.height * 0.55)
+                        LiveCaptionColumn(captions: sampleCaptions, scale: scale, compact: compact)
+                            .frame(height: CGFloat(StageLayout.captionExtent(total: Double(geometry.size.height))))
                         Rectangle()
                             .fill(DisplayStyle.ink.opacity(0.08))
                             .frame(height: 1)
-                        AIAnswerColumn(answers: sampleAnswers, scale: scale)
+                        AIAnswerColumn(answers: sampleAnswers, scale: scale, compact: compact)
                             .frame(maxHeight: .infinity)
                     }
                 }

@@ -1,12 +1,15 @@
-# 静译 iPad · 全自动双语字幕
+# 静译 · 全自动双语字幕（iPad + iPhone）
 
-一个只在 iPad 上运行的原生 SwiftUI App（iPadOS 17+，`TARGETED_DEVICE_FAMILY = 2`）：英文声音来自另一台设备，iPad 只通过麦克风收音；讯飞同声传译流式输出英文原文 + 中文翻译；DeepSeek（OpenAI 兼容）结合本地备课知识库自动给出中文 / English 回答。**全程不出声；运行态自动流程进入后零操作，仅右上角保留低对比度「退出字幕」确认入口（四指长按全屏为备用入口）。**
+一个同时支持 iPad 与 iPhone 的原生 SwiftUI App（iOS 17.0+，`TARGETED_DEVICE_FAMILY = "1,2"`，同一份 App target / 同一份 unsigned IPA）：英文声音来自另一台设备，设备只通过麦克风收音；讯飞同声传译流式输出英文原文 + 中文翻译；DeepSeek（OpenAI 兼容）结合本地备课知识库自动给出中文 / English 回答。**全程不出声；运行态自动流程进入后零操作，仅右上角保留低对比度「退出字幕」确认入口（四指长按全屏为备用入口）。**
+
+- **设备与布局**：iPad 保持横屏左右 45%/55%、竖屏上下 45%/55%；iPhone 无论横屏/竖屏都使用紧凑上下分栏（上字幕 45% 高度、下回答 55% 高度），并按灵动岛/刘海/底部 Home 指示条安全区收缩前景内容。
 
 完整产品/架构/接入/知识库/提示词/验收规格位于 [`JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/`](JingYi-iPad-Framework-v1.2/JingYi-iPad-Framework/README.md)（v1.2 为当前唯一有效版本；v1.1 已废弃，不再采用）。
 
 ## 当前状态（M0 / M1 / M2 离线阶段与字幕文字大小显示设置已完成真实编译与全量单测；M3 离线阶段已完成真实编译与全量单测，`9fac131` 的 Codemagic 新构建日志 `** TEST SUCCEEDED **`；M3 thinking disabled 修正与 M4 离线阶段已完成真实编译与全量单测，`56f3ea0` 的 Codemagic 新构建日志 `** TEST SUCCEEDED **`；**讯飞同声传译 V2.0 真实 live smoke 已通过（2026-12-28 10:58:27 UTC：`rawUpgrade=status=101`、`handshake=success state=listening`、`asrFrames=12`、`transFrames=1`、`TEST SUCCEEDED` 1 test / 0 failures；目前为 1 条短英文、1 条 trans，后续可保存脱敏 fixture）**；M5 设置向导/Keychain/配置/测试连接/生命周期已实现、静态校验通过，Codemagic 全量 `ios-simulator-test` 新构建待验证；新增独立 Codemagic workflow `iOS Unsigned IPA` 用于生成未签名 IPA，待实际构建验证；M2 真机音频、真实 DeepSeek 接口与真实测试连接待验证）
 
 - **M0 已完成**：规格文档阅读（v1.2）与摘要、风险清单、M0→M6 计划；Xcode 工程骨架（`JingYi` App target + `JingYiTests` 测试 target）；占位源码；资源与隐私清单；静态校验脚本。
+- **iPhone 支持（2026-12-29）**：同一 App target 同时支持 iPhone 与 iPad（`TARGETED_DEVICE_FAMILY = "1,2"`，iOS 17.0+，Bundle ID `com.jingyi.ipad` 不变，无新增依赖/签名）；新增 `StageLayout` 纯逻辑（iPad 横屏左右/竖屏上下，iPhone 始终上下 45/55）；`SubtitleStageView` 在 iPhone 上按安全区收缩前景并采用紧凑上下分栏，列组件新增 `compact` 内边距，退出确认遮罩使用 `ViewThatFits` 横/纵自适应且按钮 ≥44×44pt；Info.plist 方向保持 Portrait/LandscapeLeft/LandscapeRight（无倒置），`UIRequiresFullScreen = YES` 保留（iPhone 系统忽略）；Codemagic `ios-simulator-test` 增加 iPhone 模拟器全量测试步骤，`ios-unsigned-ipa` 增加校验并打印 `UIDeviceFamily`（必须含 1 和 2）、方向列表与 `lipo -info`（含 arm64）；新增 `StageLayoutTests` 与 `JingYiSkeletonTests` 设备族/方向测试；静态校验通过，**Codemagic 的 iPad/iPhone 模拟器测试与 unsigned IPA 新构建待用户回传日志验证**。
 - **M1 已完成真实编译与全量单测**：Domain 模型；`QuestionDetector`；`ParagraphAggregator`（可注入调度器）；`AnswerTagParser`（含来源校验/降级）；`SSEDecoder`；`LLMURLNormalizer`；`XunfeiAuth`；`XunfeiResultAssembler`（合成 fixture）；`KnowledgePackV1`/`KnowledgeChunker`/`KnowledgeImporter`/`KnowledgeID`；`AnswerPromptBuilder`。
 - **M1 返工与 3 个遗留修复已完成（commit `2118b5a`）**：
   1. `XunfeiResultAssembler`：按 `sentenceKey` 句子状态机；禁止按文本相同忽略 final；旧句 draining 等待迟到译文/窗口，所有发 final 路径先按句序 flush 更老 draining；非法 `rpl` 整帧忽略且不设置 final；
@@ -274,11 +277,12 @@
 |---|---|
 | App target / 测试 target | `JingYi` / `JingYiTests` |
 | Bundle ID | `com.jingyi.ipad` / `com.jingyi.ipad.tests`（与 Keychain service 对齐） |
-| 设备族 | `TARGETED_DEVICE_FAMILY = 2`（仅 iPad）；`SUPPORTS_MACCATALYST = NO`；无 iPhone / Catalyst / visionOS |
-| Deployment Target | iPadOS 17.0 |
+| 设备族 | `TARGETED_DEVICE_FAMILY = "1,2"`（iPhone + iPad，同一份 App target / unsigned IPA）；`SUPPORTS_MACCATALYST = NO`；无 Catalyst / visionOS |
+| Deployment Target | iOS 17.0（iPhone + iPad） |
 | Swift | Swift 5 语言模式（`SWIFT_VERSION = 5.0`） |
-| 方向 | Portrait / LandscapeLeft / LandscapeRight |
-| 全屏 | `UIRequiresFullScreen = YES`（P0 锁定全屏，不支持 Split View；v1.2 R4 已确认；横屏/竖屏都适配） |
+| 方向 | Portrait / LandscapeLeft / LandscapeRight（iPhone 基础键与 `~ipad` 键均不含倒置） |
+| 全屏 | `UIRequiresFullScreen = YES`（iPad 生效，P0 锁定全屏，不支持 Split View；v1.2 R4 已确认；iPhone 系统会忽略该键，不影响使用；横屏/竖屏都适配） |
+| iPhone 布局 | 无论横屏/竖屏始终上下分栏：上字幕 45% 高度、下回答 55% 高度；紧凑内边距 + 安全区（灵动岛/刘海/Home 指示条）适配 |
 | 后台 | 不声明 `UIBackgroundModes`（不做后台常驻/后台音频） |
 | 麦克风 | `NSMicrophoneUsageDescription`：「静译需要使用麦克风，将英文讲话实时转为屏幕字幕。不会保存录音，也不会播放声音。」 |
 | Speech 框架 | 不使用，不声明 `NSSpeechRecognitionUsageDescription` |
@@ -300,12 +304,14 @@ xcodebuild -project JingYi.xcodeproj -scheme JingYi -showdestinations
 xcodebuild -project JingYi.xcodeproj -scheme JingYi \
   -destination 'generic/platform=iOS Simulator' build
 
-# 3. 运行单元测试（先选一个可用的 iPad 模拟器）
+# 3. 运行单元测试（先选一个可用的 iPad 或 iPhone 模拟器）
 xcrun simctl list devices available | grep -i ipad
 xcodebuild -project JingYi.xcodeproj -scheme JingYi \
   -destination 'platform=iOS Simulator,name=iPad Pro 13-inch (M4)' test
+# iPhone 模拟器同样运行全部单元测试（Codemagic `ios-simulator-test` 已包含此步骤）：
+# -destination 'platform=iOS Simulator,name=iPhone 16'
 # 若模拟器名称/系统版本不同，用 -showdestinations 的输出替换 name=...，也可写：
-# -destination 'platform=iOS Simulator,name=<iPad 模拟器名称>,OS=<版本>'
+# -destination 'platform=iOS Simulator,name=<模拟器名称>,OS=<版本>'
 ```
 
 预期结果（**已于 2026-12-27 在 Codemagic + Xcode 16.4 + iPad Pro 11-inch (M4) 模拟器实测；M3 thinking disabled 修正与 M4 离线阶段已随 `56f3ea0` 构建日志 `** TEST SUCCEEDED **`（2026-12-28 01:51:47）；讯飞 V2 适配器尚未经 Codemagic 新构建**）：
@@ -315,7 +321,17 @@ xcodebuild -project JingYi.xcodeproj -scheme JingYi \
 - 第 3 步 `TEST SUCCEEDED`：commit `0f8c40e` 实测全部 254 个测试通过（M0 3 + M1 218 + M2 离线 31 + 修复轮 2）；显示设置功能新增 14 个测试后全仓 268 个，`8b0813f` 首次构建在测试 target 编译失败（`DisplaySettingsTests.swift` 4 处缺少参数标签），`fb41bfc` 修复后 Codemagic 新构建日志 `** TEST SUCCEEDED **`（粘贴片段未含 `Executed` 计数行）；M3 离线阶段新增 64 个测试、移除旧 `SubtitleStageModelTests` 7 个，全仓 325 个测试方法，`b3681d8`（含 M3）首次构建测试 target 编译失败（`MockLLMClientTests.swift` 2 处 `for await`），`f161152` 第二次构建编译通过、测试运行、2 个失败（多事件 SSE 空行丢失 / Mock 关键词误判）均已修复，`9fac131` 第三次构建日志 `** TEST SUCCEEDED **`（2026-12-28 01:12:59，粘贴片段未含 `Executed` 计数行）；M3 thinking disabled 修正与 M4 离线阶段新增/更新 58 个测试方法，全仓 **383** 个测试方法（79 个 Swift 文件），`56f3ea0` Codemagic 构建日志 `** TEST SUCCEEDED **`（2026-12-28 01:51:47，`Testing started completed` 30.764 秒；粘贴片段未含 `Executed` 计数行）；讯飞 V2 独立适配器新增 29 个测试方法（含 1 个默认跳过真实冒烟），全仓 **412** 个测试方法（88 个 Swift 文件），**Codemagic 新构建结果待验证**；
 - 在 Xcode 中运行 App（iPad 模拟器，Debug）：默认显示双栏字幕舞台（暖纸白/墨绿，横竖屏均字幕 45% / 回答 55%，左上角「演示模式」、右上角「退出字幕」）：Mock 引擎依次产出问句 + 两条陈述；问句 final 完成后右栏顶部显示最终回答（中文 + English answer，不自动滚动），最后一条陈述 final 后约 2.2s 右栏顶部一次性替换为第二条最终回答；全屏无其他输入/导航控件；在 Scheme → Run → Arguments 添加 `-showDisplaySettings`（或 `xcrun simctl launch booted com.jingyi.ipad -showDisplaySettings`）可直接打开设置页「显示设置」，调整 0.80–1.60 字号并查看四类文字实时预览（同时影响字幕列与回答列）；添加 `-showKnowledgeBase` 可打开设置页「知识库」：通过「导入文件」选择 `JingYiTests/Fixtures/prepared-content.sample.json`（或 Markdown/TXT）、「添加问答」保存快速问答、切换文档启用/删除/清空、「测试检索」输入 `What is the difference between mitosis and meiosis?` 应显示命中 `Mitosis vs. meiosis`（不调用大模型）；之后回到演示舞台，Mock 引擎问句命中 sample 时应显示 `备课资料 · Mitosis vs. meiosis`（`MockLLMClient` 自动模式）；Release 构建仍显示占位「静译」画面（Mock 仅在 DEBUG 编译）。双栏布局/回答列/知识库与设置页的视觉效果、音频采集与真实引擎均未做人工验收。
 
-也可以直接 `open JingYi.xcodeproj`，选择任一 iPad 模拟器后 Cmd+R / Cmd+U。
+也可以直接 `open JingYi.xcodeproj`，选择任一 iPad 或 iPhone 模拟器后 Cmd+R / Cmd+U。
+
+### iPhone 支持与 unsigned IPA 校验
+
+- 工程与同一份 unsigned IPA 同时支持 iPhone 与 iPad（`TARGETED_DEVICE_FAMILY = "1,2"`，iOS 17.0+）；`codemagic.yaml` 的 `iOS Unsigned IPA` workflow 在打包后会校验并打印：
+  - `UIDeviceFamily` 必须同时包含 `1`（iPhone）与 `2`（iPad）；
+  - `UISupportedInterfaceOrientations` 与 `UISupportedInterfaceOrientations~ipad` 均包含 Portrait / LandscapeLeft / LandscapeRight 且不含 PortraitUpsideDown；
+  - `lipo -info` 必须包含 `arm64`（同一份真机二进制同时用于 iPad 与 iPhone）；
+- `codemagic.yaml` 的 `iOS Simulator Build and Test` workflow 会先在 iPad 模拟器运行全部单测，再在 iPhone 模拟器运行同一套全部单测（`TestResults-iPhone.xcresult`）；
+- iPhone 布局：`StageLayout` 判定分栏方向（iPhone 始终上下 45/55；iPad 横屏左右 45/55、竖屏上下 45/55）；iPhone 使用 `GeometryReader` 安全区 inset 避开灵动岛/刘海与 Home 指示条，列组件使用紧凑内边距（字幕 20/52/16，回答 18/52/24），退出按钮与确认遮罩按钮触控区 ≥44×44pt，确认遮罩按钮组通过 `ViewThatFits` 在 iPhone 竖屏自动改为纵向排列；字号仍为英文字幕 30 / 中文字幕 28、English answer 25 / 中文回答 23、标签 ≥15，并统一乘 `display.fontScale`；
+- 既有行为保持不变：只显示 completed 最终答案、回答不自动滚动、不显示 streaming 半成品、第一人称、回答区约 55%、面试模式、退出程序按钮等。
 
 ### 讯飞 V2 真实短英文冒烟测试（默认跳过）
 
@@ -428,15 +444,15 @@ M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注�
 - **M1**：必须包含 `AnswerTagParser` 的来源校验/降级测试（非法 source、`prepared/mixed` 无合法来源 → `general`、`mode == nil` → `general`、重复 ID 去重等），并解析 v1.2 的 half-covered 夹具做 schema 测试（真实 `mixed` 端到端验收在 M4 + DeepSeek 密钥下进行）。
 - **M2**：讯飞参数以控制台真实文档为准；无密钥只算 Mock/fixture 验证；**无声审计从 M2 就开始**（每轮 grep 禁止 `AVSpeechSynthesizer` / `AVAudioPlayer` / output 播放路径等）。
 - **M5**：零点击自动运行的前提是已完成首次设置向导并获得麦克风授权；未完成时进入设置向导对应步骤；按 R8 处理残留 Keychain。
-- 全阶段：仅 iPad 原生 App、零第三方依赖、不提交任何密钥/私人录音/真实 sid。
+- 全阶段：iPhone + iPad 原生 App（同一 App target / 同一份 unsigned IPA）、零第三方依赖、不提交任何密钥/私人录音/真实 sid。
 
 ## 已知限制
 
-- 普通 iPad App 无法开机自启或从锁屏自动打开；使用期间保持前台并禁用自动锁屏（`isIdleTimerDisabled`，M5 `AppModel` 已实现）。
+- 普通 iOS App（iPhone / iPad）无法开机自启或从锁屏自动打开；使用期间保持前台并禁用自动锁屏（`isIdleTimerDisabled`，M5 `AppModel` 已实现）。
 - 不申请后台音频；切后台暂停，回前台自动恢复；不做后台常驻。
-- 不采集 iPad 自身播放的系统音频；英文声音必须来自另一台设备/现场。
+- 不采集设备自身播放的系统音频；英文声音必须来自另一台设备/现场。
 - 系统通知横幅与辅助触控无法被 App 完全隐藏；设置向导会引导开启专注模式/引导式访问。
-- `UIRequiresFullScreen = YES` 时系统不提供 Split View。
+- `UIRequiresFullScreen = YES` 在 iPad 上禁用 Split View（iPhone 系统忽略该键，按全屏 iPhone App 运行）。
 - 当前 App 图标为 M0 占位图（暖纸白 + 墨绿字幕条），M6 可替换正式图标。
 - `PrivacyInfo.xcprivacy` 已声明 UserDefaults reason `CA92.1`；当前 `DisplaySettingsStore`（key `display.fontScale`）使用 UserDefaults；`AppConfigStore` 写 `Application Support/JingYi/config.json`（不使用 UserDefaults）；Keychain 使用 Security 通用密码项，不需要额外隐私清单 reason。
 

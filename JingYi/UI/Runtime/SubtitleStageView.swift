@@ -1,6 +1,9 @@
 import SwiftUI
+import UIKit
 
-/// 运行态字幕舞台（docs/01 §3）：横屏与竖屏均为字幕区约 45% / 回答区约 55%。
+/// 运行态字幕舞台（docs/01 §3）：字幕区约 45% / 回答区约 55%。
+/// iPad 保持横屏左右 45/55、竖屏上下 45/55；iPhone 无论横竖屏都使用上下分栏的紧凑布局，
+/// 并在 iPhone 上按安全区（灵动岛/刘海/Home 指示条）收缩前景内容。
 /// 自动流程进入后零操作；除右上角始终可见的低对比度「退出字幕」确认入口外无其他控件；
 /// 字号统一来自 `DisplaySettingsStore.fontScale` + `DisplayStyle`；DEBUG 演示时左上角显示「演示模式」。
 @MainActor
@@ -12,35 +15,31 @@ struct SubtitleStageView: View {
 
     @State private var showExitConfirmation = false
 
+    private var isPhone: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+    }
+
     var body: some View {
         let scale = displaySettings.fontScale
+        let compact = isPhone
         GeometryReader { geometry in
-            let isLandscape = geometry.size.width >= geometry.size.height
+            let insets: EdgeInsets = compact ? geometry.safeAreaInsets : EdgeInsets()
+            let contentWidth = max(0, geometry.size.width - insets.leading - insets.trailing)
+            let contentHeight = max(0, geometry.size.height - insets.top - insets.bottom)
+            let axis = StageLayout.axis(
+                width: Double(contentWidth),
+                height: Double(contentHeight),
+                isPhone: compact
+            )
             ZStack {
-                Group {
-                    if isLandscape {
-                        HStack(alignment: .top, spacing: 0) {
-                            LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale)
-                                .frame(width: geometry.size.width * 0.45)
-                            Rectangle()
-                                .fill(DisplayStyle.ink.opacity(0.08))
-                                .frame(width: 1)
-                            AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale)
-                                .frame(maxWidth: .infinity)
-                        }
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale)
-                                .frame(height: geometry.size.height * 0.45)
-                            Rectangle()
-                                .fill(DisplayStyle.ink.opacity(0.08))
-                                .frame(height: 1)
-                            AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale)
-                                .frame(maxHeight: .infinity)
-                        }
-                    }
-                }
-                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                stageColumns(
+                    scale: scale,
+                    compact: compact,
+                    axis: axis,
+                    contentWidth: contentWidth,
+                    contentHeight: contentHeight
+                )
+                .frame(width: contentWidth, height: contentHeight, alignment: .topLeading)
 
                 if coordinator.isDemo {
                     VStack {
@@ -101,6 +100,8 @@ struct SubtitleStageView: View {
                     )
                 }
             }
+            .frame(width: contentWidth, height: contentHeight, alignment: .topLeading)
+            .padding(insets)
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .background(DisplayStyle.paper.ignoresSafeArea())
@@ -112,6 +113,38 @@ struct SubtitleStageView: View {
         .onDisappear {
             if coordinator.isDemo {
                 Task { await coordinator.stop() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stageColumns(
+        scale: Double,
+        compact: Bool,
+        axis: StageAxis,
+        contentWidth: CGFloat,
+        contentHeight: CGFloat
+    ) -> some View {
+        switch axis {
+        case .sideBySide:
+            HStack(alignment: .top, spacing: 0) {
+                LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale, compact: compact)
+                    .frame(width: CGFloat(StageLayout.captionExtent(total: Double(contentWidth))))
+                Rectangle()
+                    .fill(DisplayStyle.ink.opacity(0.08))
+                    .frame(width: 1)
+                AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)
+                    .frame(maxWidth: .infinity)
+            }
+        case .stacked:
+            VStack(alignment: .leading, spacing: 0) {
+                LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale, compact: compact)
+                    .frame(height: CGFloat(StageLayout.captionExtent(total: Double(contentHeight))))
+                Rectangle()
+                    .fill(DisplayStyle.ink.opacity(0.08))
+                    .frame(height: 1)
+                AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)
+                    .frame(maxHeight: .infinity)
             }
         }
     }

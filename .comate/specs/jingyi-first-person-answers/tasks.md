@@ -30,7 +30,7 @@
     - 5.5: 更新 README 记录第一人称规则、兜底策略、测试数量与待验证项
     - 5.6: 运行全部静态校验脚本通过，确认既有字号 30/28、25/23、45/55、退出重建、退出程序、回声/重复问题抑制保持
 
-- [ ] Task 6: 提交并推送供 Codemagic 验证
+- [x] Task 6: 提交并推送供 Codemagic 验证
     - 6.1: 检查 `git diff` 与密钥/日志脱敏
     - 6.2: 提交并推送 `main`
     - 6.3: 告知用户运行 `iOS Simulator Build and Test` 与 `iOS Unsigned IPA` 并等待日志

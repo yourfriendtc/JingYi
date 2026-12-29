@@ -199,7 +199,7 @@ final class BM25IndexTests: XCTestCase {
             makeChunk(id: "question", question: "\(token) q", answerEn: "x", documentTitle: "doc"),
             makeChunk(id: "alias", question: "q", aliases: [token], answerEn: "x", documentTitle: "doc"),
             makeChunk(id: "keyword", question: "q", keywords: [token], answerEn: "x", documentTitle: "doc"),
-            makeChunk(id: "title", question: "q", itemTitle: token, answerEn: "x", documentTitle: "doc"),
+            makeChunk(id: "title", question: "q", answerEn: "x", itemTitle: token, documentTitle: "doc"),
             makeChunk(id: "answer", question: "q", answerEn: token, documentTitle: "doc")
         ]
         let index = BM25Index(chunks: chunks)

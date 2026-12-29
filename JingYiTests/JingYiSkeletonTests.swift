@@ -17,17 +17,31 @@ final class JingYiSkeletonTests: XCTestCase {
         XCTAssertEqual(String(describing: JingYiApp.self), "JingYiApp")
     }
 
-    func testSupportedDeviceFamiliesIncludeIPhoneAndIPad() {
-        let rawFamilies = (Bundle.main.object(forInfoDictionaryKey: "UIDeviceFamily") as? [NSNumber]) ?? []
+    /// 直接解析 App bundle 内的原始 Info.plist。
+    /// `Bundle.object(forInfoDictionaryKey:)` 会按当前设备过滤设备修饰键，
+    /// 在 iPhone 上读不到 `UISupportedInterfaceOrientations~ipad`，因此统一读取原始 plist。
+    private func rawInfoPlist() throws -> [String: Any] {
+        let url = Bundle.main.bundleURL.appendingPathComponent("Info.plist")
+        let data = try Data(contentsOf: url)
+        return try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+            "Info.plist at \(url.path) is not a dictionary"
+        )
+    }
+
+    func testSupportedDeviceFamiliesIncludeIPhoneAndIPad() throws {
+        let plist = try rawInfoPlist()
+        let rawFamilies = (plist["UIDeviceFamily"] as? [NSNumber]) ?? []
         let families = rawFamilies.map { $0.intValue }
         XCTAssertTrue(families.contains(1), "UIDeviceFamily=\(families)")
         XCTAssertTrue(families.contains(2), "UIDeviceFamily=\(families)")
     }
 
-    func testSupportedInterfaceOrientationsExcludeUpsideDown() {
+    func testSupportedInterfaceOrientationsExcludeUpsideDown() throws {
+        let plist = try rawInfoPlist()
         let keys = ["UISupportedInterfaceOrientations", "UISupportedInterfaceOrientations~ipad"]
         for key in keys {
-            let values = (Bundle.main.object(forInfoDictionaryKey: key) as? [String]) ?? []
+            let values = (plist[key] as? [String]) ?? []
             XCTAssertTrue(values.contains("UIInterfaceOrientationPortrait"), "\(key)=\(values)")
             XCTAssertTrue(values.contains("UIInterfaceOrientationLandscapeLeft"), "\(key)=\(values)")
             XCTAssertTrue(values.contains("UIInterfaceOrientationLandscapeRight"), "\(key)=\(values)")

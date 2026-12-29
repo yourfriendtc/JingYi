@@ -40,3 +40,11 @@
 
 - 静态校验（本机 Windows，仅静态）：全部 13 个 `verify_static.py` 通过；本特性 20/20、M0 51、M5 41、display 29、interview 20、m3 35、m4 34、m2 37、m1 23、m1-rework 57、first-person 10、echo 11、V2 24；发现 **533** 个测试方法、119 个 Swift 文件（新增 8 个测试：StageLayoutTests 6 + Skeleton 2）。
 - **未在 Windows 上真实编译/运行 XCTest**；尚未获得 Codemagic 新日志。待用户运行 `iOS Simulator Build and Test`（现包含 iPad + iPhone 两个模拟器全量单测，重点确认 `JingYiSkeletonTests` 的 `UIDeviceFamily` 与方向断言在两种设备均通过）与 `iOS Unsigned IPA`（确认日志出现 `UIDeviceFamily` 含 1 和 2、方向无倒置、`lipo -info` 含 arm64），并回传日志。
+
+## 后续修复：iPhone 模拟器方向断言（Codemagic 日志 `pasted-text-99f64724`）
+
+- 日志事实：iPhone 16 Pro 模拟器（iOS 18.5）完整编译成功，`StageLayoutTests` 6 项全部通过，`JingYiSkeletonTests.testSupportedDeviceFamiliesIncludeIPhoneAndIPad()` 通过；唯一失败为 `JingYiSkeletonTests.testSupportedInterfaceOrientationsExcludeUpsideDown()`（3 条断言失败，`** TEST FAILED **`）。iPad 步骤此前已通过（工作流进入 iPhone 步骤），同一二进制在 iPad 上通过。
+- 根因：`Bundle.object(forInfoDictionaryKey:)` 会按当前设备过滤设备修饰键，在 iPhone 上读不到 `UISupportedInterfaceOrientations~ipad`，返回空数组，导致 3 条 `XCTAssertTrue` 对 `~ipad` 键失败；生成的 Info.plist 本身并未缺失该键（Codemagic IPA 校验用 PlistBuddy 读原始 plist）。
+- 修复：`JingYiTests/JingYiSkeletonTests.swift` 新增 `rawInfoPlist()`，从 `Bundle.main.bundleURL/Info.plist` 用 `PropertyListSerialization` 解析原始 plist；`testSupportedDeviceFamiliesIncludeIPhoneAndIPad` 与 `testSupportedInterfaceOrientationsExcludeUpsideDown` 均改为读取原始 plist 断言基础键与 `~ipad` 键。
+- 同步：`.comate/specs/jingyi-iphone-support/verify_static.py` 锁定 `rawInfoPlist()`/`PropertyListSerialization`/`Info.plist` 读取方式，并禁止回退到 `Bundle.main.object(forInfoDictionaryKey: key)` 读取方向；全部 13 个静态脚本重跑通过。
+- 待验证：需用户重新运行 `iOS Simulator Build and Test`（确认 iPad 与 iPhone 模拟器均 `** TEST SUCCEEDED **`）与 `iOS Unsigned IPA`（确认 `UIDeviceFamily` 含 1 和 2、方向无倒置、`lipo -info` 含 arm64）。

@@ -411,7 +411,17 @@ check(
         '"UISupportedInterfaceOrientations"',
         '"UISupportedInterfaceOrientations~ipad"',
         '"UIInterfaceOrientationPortraitUpsideDown"',
-    )),
+        "private func rawInfoPlist() throws -> [String: Any]",
+        'appendingPathComponent("Info.plist")',
+        "PropertyListSerialization.propertyList(",
+        "let plist = try rawInfoPlist()",
+    ))
+    and "Bundle.main.object(forInfoDictionaryKey: key)" not in skeleton_tests,
+)
+check(
+    "skeleton tests read raw Info.plist (device-filtered Bundle lookup cannot see ~ipad on iPhone)",
+    "Bundle.main.object(forInfoDictionaryKey: key)" not in skeleton_tests
+    and skeleton_tests.count("let plist = try rawInfoPlist()") == 2,
 )
 total_test_methods = 0
 for path in swift_files:

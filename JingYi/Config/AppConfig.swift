@@ -43,6 +43,7 @@ struct AppConfig: Codable, Equatable, Sendable {
     var policy: AutoAnswerPolicy = AutoAnswerPolicy()
     var autoAnswerQuestions: Bool = true
     var autoAnswerStatements: Bool = true
+    var interviewMode: Bool = false
     var audio: AudioConfig = AudioConfig()
 
     init(
@@ -54,6 +55,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         policy: AutoAnswerPolicy = AutoAnswerPolicy(),
         autoAnswerQuestions: Bool = true,
         autoAnswerStatements: Bool = true,
+        interviewMode: Bool = false,
         audio: AudioConfig = AudioConfig()
     ) {
         self.schemaVersion = schemaVersion
@@ -64,6 +66,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         self.policy = policy
         self.autoAnswerQuestions = autoAnswerQuestions
         self.autoAnswerStatements = autoAnswerStatements
+        self.interviewMode = interviewMode
         self.audio = audio
     }
 
@@ -76,6 +79,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         case policy
         case autoAnswerQuestions
         case autoAnswerStatements
+        case interviewMode
         case audio
     }
 
@@ -91,6 +95,7 @@ struct AppConfig: Codable, Equatable, Sendable {
             policy: try container.decodeIfPresent(AutoAnswerPolicy.self, forKey: .policy) ?? AutoAnswerPolicy(),
             autoAnswerQuestions: try container.decodeIfPresent(Bool.self, forKey: .autoAnswerQuestions) ?? true,
             autoAnswerStatements: try container.decodeIfPresent(Bool.self, forKey: .autoAnswerStatements) ?? true,
+            interviewMode: try container.decodeIfPresent(Bool.self, forKey: .interviewMode) ?? false,
             audio: try container.decodeIfPresent(AudioConfig.self, forKey: .audio) ?? AudioConfig()
         )
         self = AppConfig.sanitized(decoded)
@@ -106,6 +111,7 @@ struct AppConfig: Codable, Equatable, Sendable {
         try container.encode(policy, forKey: .policy)
         try container.encode(autoAnswerQuestions, forKey: .autoAnswerQuestions)
         try container.encode(autoAnswerStatements, forKey: .autoAnswerStatements)
+        try container.encode(interviewMode, forKey: .interviewMode)
         try container.encode(audio, forKey: .audio)
     }
 

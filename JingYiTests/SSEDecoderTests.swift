@@ -311,4 +311,44 @@ final class SSEDecoderTests: XCTestCase {
         }
         await fulfillment(of: [finished], timeout: 2.0)
     }
+
+    // MARK: - Usage
+
+    func testUsageParsingIncludesPromptCacheHitTokens() {
+        let raw = """
+        data: {"choices":[{"delta":{"content":"Hi"}}]}
+
+        data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":4,"prompt_cache_hit_tokens":7}}
+
+        data: [DONE]
+
+        """
+        let result = run(raw, chunkSize: 1000)
+        XCTAssertEqual(
+            result.events,
+            [
+                .delta("Hi"),
+                .usage(LLMUsage(promptTokens: 12, completionTokens: 4, promptCacheHitTokens: 7)),
+                .done
+            ]
+        )
+    }
+
+    func testUsageParsingFallsBackToPromptTokensDetailsCachedTokensAndKeepsMissingNil() {
+        let raw = "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":3}}}\n\ndata: [DONE]\n\n"
+        let result = run(raw, chunkSize: 1)
+        XCTAssertEqual(
+            result.events,
+            [
+                .usage(LLMUsage(promptTokens: 10, completionTokens: nil, promptCacheHitTokens: 3)),
+                .done
+            ]
+        )
+    }
+
+    func testUsageWithOnlyTotalTokensProducesNoUsageEvent() {
+        let raw = "data: {\"choices\":[],\"usage\":{\"total_tokens\":5}}\n\ndata: [DONE]\n\n"
+        let result = run(raw, chunkSize: 1000)
+        XCTAssertEqual(result.events, [.done])
+    }
 }

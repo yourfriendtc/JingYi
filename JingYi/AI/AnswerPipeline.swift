@@ -21,12 +21,32 @@ final class AnswerPipeline {
     @ObservationIgnored private let candidatesProvider: @MainActor (AnswerJob) -> [KnowledgeHit]
     @ObservationIgnored private let retryDelay: TimeInterval
     @ObservationIgnored private let sleep: @Sendable (TimeInterval) async -> Void
+    let interviewMode: Bool
+    @ObservationIgnored private let answerCache: AnswerCache
+    @ObservationIgnored private let answerCacheEnvironmentProvider: @MainActor () -> AnswerCacheEnvironment?
+    @ObservationIgnored private let knowledgeVersionProvider: @MainActor () -> String
+    @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var queue = AnswerJobQueue()
     @ObservationIgnored private var workerTask: Task<Void, Never>?
     @ObservationIgnored private var workerGeneration: UInt64 = 0
     @ObservationIgnored private var displayedAnswerID: UUID?
+    @ObservationIgnored private var metricContexts: [UUID: MetricContext] = [:]
+    @ObservationIgnored private var recordedMetricIDs: Set<UUID> = []
     /// completed 最终答案回调（供协调器记录已答问句）。
     @ObservationIgnored var onAnswerCompleted: (@MainActor (AIAnswer) -> Void)?
+    /// 脱敏回答指标回调。
+    @ObservationIgnored var onAnswerMetric: (@MainActor (AnswerMetricRecord) -> Void)?
+
+    private struct MetricContext {
+        let startedAt: Date
+        var retrievalHit: Bool = false
+        var retrievalCandidateCount: Int = 0
+        var retrievalDuration: TimeInterval = 0
+        var requestStartedAt: Date?
+        var firstTokenLatency: TimeInterval?
+        var usage: LLMUsage?
+        var answerCacheHit: Bool = false
+    }
 
     private(set) var answers: [AIAnswer] = []
     private(set) var runningJobID: UUID?
@@ -37,12 +57,22 @@ final class AnswerPipeline {
         client: LLMClient,
         candidatesProvider: @escaping @MainActor (AnswerJob) -> [KnowledgeHit] = { _ in [] },
         retryDelay: TimeInterval = 1.0,
-        sleep: @escaping @Sendable (TimeInterval) async -> Void = defaultAnswerPipelineSleep
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = defaultAnswerPipelineSleep,
+        interviewMode: Bool = false,
+        answerCache: AnswerCache = AnswerCache(),
+        answerCacheEnvironmentProvider: @escaping @MainActor () -> AnswerCacheEnvironment? = { nil },
+        knowledgeVersionProvider: @escaping @MainActor () -> String = { "0" },
+        now: @escaping () -> Date = Date.init
     ) {
         self.client = client
         self.candidatesProvider = candidatesProvider
         self.retryDelay = max(0, retryDelay)
         self.sleep = sleep
+        self.interviewMode = interviewMode
+        self.answerCache = answerCache
+        self.answerCacheEnvironmentProvider = answerCacheEnvironmentProvider
+        self.knowledgeVersionProvider = knowledgeVersionProvider
+        self.now = now
     }
 
     var visibleAnswers: [AIAnswer] {
@@ -74,6 +104,9 @@ final class AnswerPipeline {
 
     /// 同步入队：创建 `.queued` AIAnswer、入队、裁剪旧 statement、按需启动 worker。不等待 LLM。
     func enqueue(_ job: AnswerJob) {
+        if interviewMode, job.kind == .question {
+            preemptForNewQuestion()
+        }
         if answerIndex(for: job.id) == nil {
             let answer = AIAnswer(
                 id: job.id,
@@ -93,6 +126,21 @@ final class AnswerPipeline {
             markCancelled(droppedJob.id)
         }
         startWorkerIfNeeded()
+    }
+
+    /// 面试模式：新的最终 QUESTION 抢占当前 streaming 与全部旧 pending；旧答案标 cancelled 但保留 displayed 最终答案。
+    private func preemptForNewQuestion() {
+        workerGeneration &+= 1
+        workerTask?.cancel()
+        workerTask = nil
+        let pendingJobs = queue.removeAll()
+        for job in pendingJobs {
+            markCancelled(job.id)
+        }
+        if let runningID = runningJobID {
+            markCancelled(runningID)
+            runningJobID = nil
+        }
     }
 
     /// 切后台（R5）：取消未开始任务 + 当前 streaming；保留已显示正文；队列清空，回前台不重放。
@@ -118,6 +166,8 @@ final class AnswerPipeline {
         runningJobID = nil
         pausedErrorMessage = nil
         displayedAnswerID = nil
+        metricContexts.removeAll()
+        recordedMetricIDs.removeAll()
         answers.removeAll()
     }
 
@@ -140,7 +190,7 @@ final class AnswerPipeline {
     private func runWorker(generation: UInt64) async {
         while !Task.isCancelled, workerGeneration == generation, let job = queue.dequeue() {
             runningJobID = job.id
-            await run(job)
+            await run(job, generation: generation)
             guard workerGeneration == generation else { return }
             runningJobID = nil
         }
@@ -149,14 +199,56 @@ final class AnswerPipeline {
         workerTask = nil
     }
 
-    private func run(_ job: AnswerJob) async {
-        guard answerIndex(for: job.id) != nil else { return }
+    private func isActive(_ jobID: UUID, generation: UInt64) -> Bool {
+        workerGeneration == generation && runningJobID == jobID
+    }
+
+    private func run(_ job: AnswerJob, generation: UInt64) async {
+        guard isActive(job.id, generation: generation), answerIndex(for: job.id) != nil else { return }
+        metricContexts[job.id] = MetricContext(startedAt: now())
         if let pausedErrorMessage {
             markFailed(job.id, message: pausedErrorMessage)
             return
         }
 
+        let environment = answerCacheEnvironmentProvider()
+        let cacheKey: String?
+        if let environment {
+            cacheKey = AnswerCacheKeyBuilder.key(
+                job: job,
+                knowledgeVersion: knowledgeVersionProvider(),
+                environment: environment
+            )
+        } else {
+            cacheKey = nil
+        }
+        if let key = cacheKey, let cached = answerCache.get(key) {
+            guard isActive(job.id, generation: generation) else { return }
+            if var context = metricContexts[job.id] {
+                context.answerCacheHit = true
+                metricContexts[job.id] = context
+            }
+            let parsed = ParsedAnswer(
+                mode: cached.mode,
+                sourceTitles: cached.sourceTitles,
+                chinese: cached.chinese,
+                english: cached.english
+            )
+            applyFinal(parsed, to: job.id, forceReplace: true)
+            return
+        }
+
+        let retrievalStart = now()
         let candidates = candidatesProvider(job)
+        let retrievalDuration = now().timeIntervalSince(retrievalStart)
+        guard isActive(job.id, generation: generation) else { return }
+        if var context = metricContexts[job.id] {
+            context.retrievalHit = !candidates.isEmpty
+            context.retrievalCandidateCount = candidates.count
+            context.retrievalDuration = max(0, retrievalDuration)
+            metricContexts[job.id] = context
+        }
+
         let messages = AnswerPromptBuilder.build(AnswerPromptInput(
             kind: job.kind,
             targetEnglish: job.targetEnglish,
@@ -173,26 +265,60 @@ final class AnswerPipeline {
 
         var attempt = 0
         while true {
+            guard isActive(job.id, generation: generation) else { return }
             if attempt > 0 {
                 // 重试前清空正文，避免拼接两次输出；复用同一个 AIAnswer.id。
                 clearBody(job.id)
             }
             setStreaming(job.id)
+            if var context = metricContexts[job.id] {
+                context.requestStartedAt = now()
+                context.firstTokenLatency = nil
+                context.usage = nil
+                metricContexts[job.id] = context
+            }
             var parser = AnswerTagParser()
             do {
-                for try await delta in client.stream(messages: messages) {
+                for try await event in client.streamEvents(messages: messages) {
+                    guard isActive(job.id, generation: generation) else { return }
                     if Task.isCancelled { throw LLMClientError.cancelled }
-                    let parsed = parser.ingest(delta)
-                    applyPartial(parsed, to: job.id)
+                    switch event {
+                    case .delta(let delta):
+                        if !delta.isEmpty,
+                           var context = metricContexts[job.id],
+                           let requestStartedAt = context.requestStartedAt,
+                           context.firstTokenLatency == nil {
+                            context.firstTokenLatency = max(0, now().timeIntervalSince(requestStartedAt))
+                            metricContexts[job.id] = context
+                        }
+                        let parsed = parser.ingest(delta)
+                        applyPartial(parsed, to: job.id)
+                    case .usage(let usage):
+                        if var context = metricContexts[job.id] {
+                            context.usage = usage
+                            metricContexts[job.id] = context
+                        }
+                    }
                 }
+                guard isActive(job.id, generation: generation) else { return }
                 if Task.isCancelled { throw LLMClientError.cancelled }
                 let final = parser.finish(validSourceIDs: validSourceIDs, titles: titles)
                 guard !final.chinese.isEmpty || !final.english.isEmpty else {
                     throw LLMClientError.emptyResponse
                 }
+                guard isActive(job.id, generation: generation) else { return }
                 applyFinal(final, to: job.id)
+                if let key = cacheKey {
+                    answerCache.set(key, value: CachedAnswer(
+                        chinese: final.chinese,
+                        english: final.english,
+                        mode: final.mode,
+                        sourceTitles: final.sourceTitles
+                    ))
+                }
                 return
             } catch {
+                guard isActive(job.id, generation: generation) else { return }
                 let llmError = (error as? LLMClientError) ?? LLMClientError.mapTransportError(error)
                 if Task.isCancelled || llmError == .cancelled {
                     markCancelled(job.id)
@@ -204,6 +330,7 @@ final class AnswerPipeline {
                     attempt += 1
                     let jitter = retryDelay > 0 ? Double.random(in: 0...(retryDelay * 0.2)) : 0
                     await sleep(retryDelay + jitter)
+                    guard isActive(job.id, generation: generation) else { return }
                     if Task.isCancelled {
                         markCancelled(job.id)
                         return
@@ -254,7 +381,7 @@ final class AnswerPipeline {
         }
     }
 
-    private func applyFinal(_ parsed: ParsedAnswer, to id: UUID) {
+    private func applyFinal(_ parsed: ParsedAnswer, to id: UUID, forceReplace: Bool = false) {
         guard let index = answerIndex(for: id) else { return }
         answers[index].chinese = parsed.chinese
         answers[index].english = parsed.english
@@ -266,7 +393,9 @@ final class AnswerPipeline {
 
         let newAnswer = answers[index]
         let shouldReplace: Bool
-        if let current = currentFinalAnswer {
+        if forceReplace {
+            shouldReplace = true
+        } else if let current = currentFinalAnswer {
             shouldReplace = RuntimeTextSimilarity.isSignificantlyDifferent(
                 currentEnglish: current.english,
                 currentChinese: current.chinese,
@@ -279,6 +408,7 @@ final class AnswerPipeline {
         if shouldReplace {
             displayedAnswerID = id
         }
+        finishMetric(for: id, sourceMode: parsed.mode?.rawValue, failed: false, cancelled: false)
         onAnswerCompleted?(newAnswer)
     }
 
@@ -300,6 +430,7 @@ final class AnswerPipeline {
                   answers[displayedIndex].status != .completed {
             displayedAnswerID = id
         }
+        finishMetric(for: id, sourceMode: nil, failed: true, cancelled: false)
     }
 
     private func markCancelled(_ id: UUID) {
@@ -307,5 +438,29 @@ final class AnswerPipeline {
         answers[index].status = .cancelled
         answers[index].errorMessage = nil
         answers[index].completedAt = Date()
+        finishMetric(for: id, sourceMode: nil, failed: false, cancelled: true)
+    }
+
+    private func finishMetric(for id: UUID, sourceMode: String?, failed: Bool, cancelled: Bool) {
+        guard recordedMetricIDs.insert(id).inserted else { return }
+        let context = metricContexts.removeValue(forKey: id)
+        let finishedAt = now()
+        let startedAt = context?.startedAt ?? finishedAt
+        let record = AnswerMetricRecord(
+            timestamp: finishedAt,
+            retrievalHit: context?.retrievalHit ?? false,
+            retrievalCandidateCount: context?.retrievalCandidateCount ?? 0,
+            retrievalDuration: context?.retrievalDuration ?? 0,
+            sourceMode: sourceMode,
+            firstTokenLatency: context?.firstTokenLatency,
+            totalDuration: max(0, finishedAt.timeIntervalSince(startedAt)),
+            promptTokens: context?.usage?.promptTokens,
+            completionTokens: context?.usage?.completionTokens,
+            promptCacheHitTokens: context?.usage?.promptCacheHitTokens,
+            answerCacheHit: context?.answerCacheHit ?? false,
+            failed: failed,
+            cancelled: cancelled
+        )
+        onAnswerMetric?(record)
     }
 }

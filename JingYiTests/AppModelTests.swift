@@ -638,4 +638,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(h.idleTimer.current, false)
         XCTAssertNil(h.model.coordinator)
     }
+
+    func testSetInterviewModePersistsAndRebuildsCoordinatorWithInterviewMode() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        XCTAssertFalse(h.model.interviewMode)
+        XCTAssertEqual(h.model.coordinator?.interviewMode, false)
+        let firstCoordinator = h.model.coordinator
+
+        await h.model.showSettingsFromRuntime()
+        XCTAssertEqual(h.model.mode, .settings)
+
+        h.model.setInterviewMode(true)
+        XCTAssertTrue(h.model.interviewMode)
+        XCTAssertTrue(h.configStore.config.interviewMode)
+        XCTAssertTrue(AppConfigStore(directory: h.directory).config.interviewMode)
+        XCTAssertNil(h.model.settingsNotice)
+
+        await h.model.enterRuntime()
+        await waitForRuntime(h.model)
+        XCTAssertEqual(h.model.coordinator?.interviewMode, true)
+        XCTAssertFalse(h.model.coordinator === firstCoordinator)
+    }
 }

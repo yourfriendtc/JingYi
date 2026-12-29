@@ -55,7 +55,8 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         scheduler: ManualSessionScheduler? = nil,
         policy: AutoAnswerPolicy = AutoAnswerPolicy(),
         candidatesProvider: @escaping @MainActor (AnswerJob) -> [KnowledgeHit] = { _ in [] },
-        isDemo: Bool = false
+        isDemo: Bool = false,
+        interviewMode: Bool = false
     ) -> AutoSessionCoordinator {
         AutoSessionCoordinator(
             engine: engine,
@@ -65,7 +66,8 @@ final class AutoSessionCoordinatorTests: XCTestCase {
             candidatesProvider: candidatesProvider,
             retryDelay: 0,
             retrySleep: { _ in },
-            isDemo: isDemo
+            isDemo: isDemo,
+            interviewMode: interviewMode
         )
     }
 
@@ -716,5 +718,118 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID], "cancelled 不得替换当前最终答案")
         gate.open()
         await coordinator.stop()
+    }
+
+    // MARK: - Interview mode
+
+    func testInterviewModeSkipsStatementAnswersButKeepsCaptionsAndAnswersQuestions() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(zh: "问句回答", en: "Question answer")
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler, interviewMode: true)
+        XCTAssertTrue(coordinator.interviewMode)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Sleep supports memory consolidation.",
+            chinese: "睡眠帮助巩固记忆。",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1, "陈述字幕照常显示")
+        scheduler.advance(by: 5)
+        XCTAssertTrue(coordinator.answers.isEmpty, "面试模式陈述不生成 AnswerJob")
+        XCTAssertEqual(client.requestCount, 0)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(coordinator.answers[0].kind, .question)
+        XCTAssertEqual(client.requestCount, 1)
+    }
+
+    func testInterviewModeFinalQuestionPreemptsStreamingButPartialDoesNot() async {
+        let scheduler = ManualSessionScheduler()
+        let gateOld = AsyncGate()
+        let gateNew = AsyncGate()
+        let client = FakeLLMClient(scripts: [
+            generalScript(zh: "旧回答", en: "Old answer"),
+            [
+                .delta("<use>general</use><sources>none</sources><zh>旧半成品</zh>"),
+                .wait(gateOld),
+                .delta("<zh>迟到</zh>")
+            ],
+            [
+                .delta("<use>general</use><sources>none</sources><zh>新回答</zh>"),
+                .wait(gateNew),
+                .delta("<en>New answer</en>")
+            ]
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler, interviewMode: true)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        let firstAnswerID = coordinator.answers[0].id
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID])
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "How do cells repair DNA damage?",
+            chinese: "细胞如何修复 DNA 损伤？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 2 &&
+            coordinator.answers[1].status == .streaming &&
+            coordinator.answers[1].chinese == "旧半成品"
+        }
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID], "streaming 期间显示上一条最终答案")
+
+        // ASR partial 不触发抢占（不产生新的 AnswerJob）
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is photosynthesis?",
+            chinese: "什么是光合作用？",
+            isFinal: false
+        )))
+        XCTAssertEqual(coordinator.answers.count, 2)
+        XCTAssertEqual(coordinator.answers[1].status, .streaming)
+        XCTAssertEqual(client.requestCount, 2)
+
+        // 新的最终 QUESTION 抢占旧 streaming
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is photosynthesis?",
+            chinese: "什么是光合作用？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 3 && coordinator.answers[2].status == .streaming
+        }
+        XCTAssertEqual(coordinator.answers[1].status, .cancelled)
+        XCTAssertFalse(AnswerPresentation.isVisible(coordinator.answers[1]))
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID], "旧最终答案保留到新问题完成")
+        XCTAssertEqual(client.requestCount, 3)
+
+        gateOld.open()
+        try? await Task.sleep(nanoseconds: 5_000_000)
+        XCTAssertEqual(coordinator.answers[1].status, .cancelled)
+        XCTAssertEqual(coordinator.answers[1].chinese, "旧半成品")
+        XCTAssertEqual(coordinator.answers[2].chinese, "新回答", "旧任务迟到内容不得污染新回答")
+
+        gateNew.open()
+        await waitUntilCondition { coordinator.answers[2].status == .completed }
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[2].id])
+        XCTAssertEqual(coordinator.visibleAnswers.first?.english, "New answer")
     }
 }

@@ -160,4 +160,26 @@ final class AppConfigStoreTests: XCTestCase {
         }
         XCTAssertEqual(store.config, before)
     }
+
+    func testInterviewModeDefaultsFalseRoundTripsAndDecodesMissingAsFalse() throws {
+        let directory = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppConfigStore(directory: directory)
+        XCTAssertFalse(store.config.interviewMode, "interviewMode 默认 false")
+
+        try store.update { $0.interviewMode = true }
+        XCTAssertTrue(store.config.interviewMode)
+        let reloaded = AppConfigStore(directory: directory)
+        XCTAssertTrue(reloaded.config.interviewMode)
+        XCTAssertEqual(reloaded.config, store.config)
+
+        let missingDirectory = makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: missingDirectory) }
+        try FileManager.default.createDirectory(at: missingDirectory, withIntermediateDirectories: true)
+        try Data("{\"setupCompleted\":true}".utf8)
+            .write(to: missingDirectory.appendingPathComponent("config.json"))
+        let legacy = AppConfigStore(directory: missingDirectory)
+        XCTAssertFalse(legacy.config.interviewMode)
+        XCTAssertTrue(legacy.config.setupCompleted)
+    }
 }

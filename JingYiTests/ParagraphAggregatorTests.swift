@@ -347,4 +347,34 @@ final class ParagraphAggregatorTests: XCTestCase {
         XCTAssertEqual(proposals[0].kind, .question)
         XCTAssertEqual(proposals[0].targetChinese, "")
     }
+
+    func testInterviewModeSkipsStatementProposalButKeepsHistoryAsQuestionContext() {
+        let manual = ManualSessionScheduler()
+        scheduler = manual
+        proposals = []
+        let interviewAggregator = ParagraphAggregator(policy: AutoAnswerPolicy(), scheduler: manual) { [weak self] proposal in
+            self?.proposals.append(proposal)
+        }
+        interviewAggregator.interviewMode = true
+
+        let statementID = UUID()
+        interviewAggregator.ingest(makeSegment(
+            id: statementID,
+            english: "Sleep supports memory consolidation.",
+            chinese: "睡眠帮助巩固记忆。"
+        ))
+        XCTAssertTrue(proposals.isEmpty)
+        XCTAssertEqual(manual.pendingCount, 0)
+        manual.advance(by: 10)
+        XCTAssertTrue(proposals.isEmpty, "面试模式陈述不生成回答")
+
+        interviewAggregator.ingest(makeSegment(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？"
+        ))
+        XCTAssertEqual(proposals.count, 1)
+        XCTAssertEqual(proposals[0].kind, .question)
+        XCTAssertEqual(proposals[0].contextCaptionIDs, [statementID], "陈述仍保留为问句上下文")
+    }
 }

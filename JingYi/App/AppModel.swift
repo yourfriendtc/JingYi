@@ -76,11 +76,13 @@ final class AppModel {
         let xunfei: XunfeiV2EngineConfiguration
         let llm: LLMConfiguration
         let policy: AutoAnswerPolicy
+        let interviewMode: Bool
     }
 
     let configStore: AppConfigStore
     let knowledgeStore: KnowledgeStore
     let displaySettings: DisplaySettingsStore
+    let metricsStore: AnswerMetricsStore
 
     @ObservationIgnored private let keychain: KeychainStore
     @ObservationIgnored private let audioCapture: AudioChunkSource
@@ -129,6 +131,7 @@ final class AppModel {
         keychain: KeychainStore = KeychainStore(),
         knowledgeStore: KnowledgeStore? = nil,
         displaySettings: DisplaySettingsStore? = nil,
+        metricsStore: AnswerMetricsStore? = nil,
         audioCapture: AudioChunkSource? = nil,
         microphonePermission: MicrophonePermissionProviding? = nil,
         idleTimer: IdleTimerControlling? = nil,
@@ -157,6 +160,7 @@ final class AppModel {
         self.keychain = keychain
         self.knowledgeStore = knowledgeStore ?? KnowledgeStore()
         self.displaySettings = displaySettings ?? DisplaySettingsStore()
+        self.metricsStore = metricsStore ?? AnswerMetricsStore()
         self.audioCapture = resolvedAudio
         self.microphonePermission = resolvedPermission
         self.idleTimer = idleTimer ?? SystemIdleTimerController()
@@ -177,6 +181,10 @@ final class AppModel {
 
     var audioInputGain: Double {
         configStore.config.audio.inputGain
+    }
+
+    var interviewMode: Bool {
+        configStore.config.interviewMode
     }
 
     var currentXunfeiCredentials: XunfeiCredentials {
@@ -568,6 +576,15 @@ final class AppModel {
         }
     }
 
+    func setInterviewMode(_ enabled: Bool) {
+        do {
+            try configStore.update { $0.interviewMode = enabled }
+            settingsNotice = nil
+        } catch {
+            settingsNotice = "面试模式保存失败，请稍后重试"
+        }
+    }
+
     func requestMicrophonePermission() async {
         let granted = await microphonePermission.request()
         microphoneStatus = granted ? .granted : .denied
@@ -636,7 +653,8 @@ final class AppModel {
         let snapshot = RuntimeConfigSnapshot(
             xunfei: xunfeiConfiguration,
             llm: llmConfiguration,
-            policy: config.policy
+            policy: config.policy,
+            interviewMode: config.interviewMode
         )
 
         await stopRuntimeComponents()
@@ -652,8 +670,22 @@ final class AppModel {
             policy: config.policy,
             candidatesProvider: { [weak self] job in
                 self?.knowledgeStore.candidates(for: job) ?? []
+            },
+            interviewMode: config.interviewMode,
+            answerCacheEnvironmentProvider: {
+                AnswerCacheEnvironment(
+                    model: llmConfiguration.model,
+                    baseURL: llmConfiguration.baseURL,
+                    promptVersion: AnswerPromptBuilder.promptVersion
+                )
+            },
+            knowledgeVersionProvider: { [weak self] in
+                self?.knowledgeStore.knowledgeVersion ?? "0"
             }
         )
+        newCoordinator.pipeline.onAnswerMetric = { [weak self] record in
+            self?.metricsStore.record(record)
+        }
         self.engine = newEngine
         self.coordinator = newCoordinator
         self.activeRuntimeConfig = snapshot

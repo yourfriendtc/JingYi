@@ -102,4 +102,60 @@ final class SemanticIndexTests: XCTestCase {
         XCTAssertNil(embedder.embedding(for: ""))
         XCTAssertNil(embedder.embedding(for: "   \n "))
     }
+
+    func testCachedEmbeddingsReusedWhenTextHashMatchesAndInvalidatedOnMismatch() {
+        let chunk = makeTestChunk(id: "c1", question: "alpha", answerEn: "answer")
+        let counter = EmbeddingTestCounter()
+        let embedder = CountingTestEmbedder(counter: counter)
+        let first = SemanticIndex(chunks: [chunk], embedder: embedder)
+        XCTAssertTrue(first.isAvailable)
+        XCTAssertEqual(counter.count, 1)
+        XCTAssertNotNil(first.cacheEntries["c1"])
+
+        counter.reset()
+        let cached = SemanticIndex(chunks: [chunk], embedder: embedder, cachedEmbeddings: first.cacheEntries)
+        XCTAssertTrue(cached.isAvailable)
+        XCTAssertEqual(counter.count, 0, "文本 hash 匹配时必须复用缓存向量")
+        XCTAssertEqual(cached.search(query: "alpha", embedder: embedder).map(\.chunkID), ["c1"])
+
+        counter.reset()
+        let stale = first.cacheEntries.mapValues { CachedEmbedding(textHash: "stale", vector: $0.vector) }
+        _ = SemanticIndex(chunks: [chunk], embedder: embedder, cachedEmbeddings: stale)
+        XCTAssertEqual(counter.count, 1, "textHash 不匹配必须重建")
+    }
+}
+
+private final class EmbeddingTestCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func increment() {
+        lock.lock()
+        value += 1
+        lock.unlock()
+    }
+
+    func reset() {
+        lock.lock()
+        value = 0
+        lock.unlock()
+    }
+}
+
+private struct CountingTestEmbedder: SemanticEmbedder {
+    let identifier = "counting-test"
+    let isAvailable = true
+    let counter: EmbeddingTestCounter
+
+    func embedding(for text: String) -> [Double]? {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        counter.increment()
+        return [1, 0]
+    }
 }

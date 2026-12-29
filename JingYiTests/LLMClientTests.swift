@@ -131,6 +131,18 @@ final class LLMClientTests: XCTestCase {
         }
     }
 
+    private func collectEvents(_ stream: AsyncThrowingStream<LLMStreamEvent, Error>) async -> (events: [LLMStreamEvent], error: Error?) {
+        var events: [LLMStreamEvent] = []
+        do {
+            for try await event in stream {
+                events.append(event)
+            }
+            return (events, nil)
+        } catch {
+            return (events, error)
+        }
+    }
+
     private func stubResponse(
         statusCode: Int = 200,
         contentType: String = "text/event-stream",
@@ -183,6 +195,37 @@ final class LLMClientTests: XCTestCase {
         XCTAssertEqual(jsonMessages[0]["content"] as? String, "system prompt")
         XCTAssertEqual(jsonMessages[1]["role"] as? String, "user")
         XCTAssertEqual(jsonMessages[1]["content"] as? String, "hello")
+    }
+
+    func testRequestBuilderStreamOptionsOnlyForDeepSeekHostAndPreservesParams() throws {
+        let messages = [ChatMessage(role: .user, content: "hi")]
+        let deepSeek = try LLMRequestBuilder.makeRequest(
+            configuration: LLMConfiguration(baseURL: "https://api.deepseek.com", model: "deepseek-flash", apiKey: dummyKey),
+            messages: messages
+        )
+        let deepSeekBody = try XCTUnwrap(deepSeek.httpBody)
+        let deepSeekObject = try JSONSerialization.jsonObject(with: deepSeekBody)
+        let deepSeekJSON = try XCTUnwrap(deepSeekObject as? [String: Any])
+        let streamOptions = try XCTUnwrap(deepSeekJSON["stream_options"] as? [String: Any])
+        XCTAssertEqual(streamOptions["include_usage"] as? Bool, true)
+        XCTAssertEqual(deepSeekJSON["stream"] as? Bool, true)
+        XCTAssertEqual(deepSeekJSON["temperature"] as? Double ?? -1, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(deepSeekJSON["max_tokens"] as? Int, 800)
+        let thinking = try XCTUnwrap(deepSeekJSON["thinking"] as? [String: Any])
+        XCTAssertEqual(thinking["type"] as? String, "disabled")
+
+        let custom = try LLMRequestBuilder.makeRequest(
+            configuration: LLMConfiguration(baseURL: "https://llm.example.com/v1", model: "gpt-4o-mini", apiKey: dummyKey),
+            messages: messages
+        )
+        let customBody = try XCTUnwrap(custom.httpBody)
+        let customObject = try JSONSerialization.jsonObject(with: customBody)
+        let customJSON = try XCTUnwrap(customObject as? [String: Any])
+        XCTAssertNil(customJSON["stream_options"])
+        XCTAssertNil(customJSON["thinking"])
+        XCTAssertEqual(customJSON["stream"] as? Bool, true)
+        XCTAssertEqual(customJSON["temperature"] as? Double ?? -1, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(customJSON["max_tokens"] as? Int, 800)
     }
 
     func testRequestBuilderSendsThinkingDisabledOnlyForDeepSeekModels() throws {
@@ -432,5 +475,35 @@ final class LLMClientTests: XCTestCase {
         let error = result.error as? LLMClientError
         XCTAssertEqual(error, .transport("网络连接中断"))
         XCTAssertTrue(error?.isRetryable ?? false)
+    }
+
+    func testStreamEventsParsesUsageWithPromptCacheHitTokens() async {
+        let sse = """
+        data: {"choices":[{"delta":{"content":"Hi"}}]}
+
+        data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":8,"prompt_cache_hit_tokens":15}}
+
+        data: [DONE]
+
+        """
+        stubResponse(body: sse)
+        let client = makeClient()
+        let result = await collectEvents(client.streamEvents(messages: [ChatMessage(role: .user, content: "hi")]))
+        XCTAssertNil(result.error)
+        XCTAssertEqual(
+            result.events,
+            [
+                .delta("Hi"),
+                .usage(LLMUsage(promptTokens: 20, completionTokens: 8, promptCacheHitTokens: 15))
+            ]
+        )
+    }
+
+    func testStreamEventsWithoutUsageYieldsNilUsage() async {
+        stubResponse(body: "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\ndata: [DONE]\n\n")
+        let client = makeClient()
+        let result = await collectEvents(client.streamEvents(messages: [ChatMessage(role: .user, content: "hi")]))
+        XCTAssertNil(result.error)
+        XCTAssertEqual(result.events, [.delta("Hi")])
     }
 }

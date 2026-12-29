@@ -307,14 +307,17 @@ check(
     "BM25Index: field weights, k1/b, idf formula, top 12, deterministic tie-break",
     all(token in bm25_file for token in (
         "struct BM25Index: Sendable",
+        "struct BM25FieldWeights: Equatable, Sendable",
+        "var question: Double = 3.0",
+        "var aliases: Double = 2.5",
+        "var keywords: Double = 2.0",
+        "var title: Double = 1.5",
+        "var body: Double = 1.0",
+        "static let `default` = BM25FieldWeights()",
+        "static let weights = BM25FieldWeights.default",
         "static let k1 = 1.5",
         "static let b = 0.75",
         "static let maxResults = 12",
-        "static let questionWeight = 3.0",
-        "static let aliasWeight = 2.5",
-        "static let keywordWeight = 2.0",
-        "static let titleWeight = 1.5",
-        "static let bodyWeight = 1.0",
         "log(1.0 + (Double(documentCount) - Double(df) + 0.5) / (Double(df) + 0.5))",
         "tf + Self.k1 * (1.0 - Self.b + Self.b * documentLength / averageLength)",
         "if lhs.score != rhs.score {",
@@ -441,13 +444,14 @@ check(
         '"语义索引不可用，使用关键词检索"',
         "private func apply(documents newDocuments: [PreparedDocument], chunks newChunks: [KnowledgeChunk]) throws",
         "let newRetriever = PreparedRetriever(",
-        "try persist(documents: newDocuments, chunks: newChunks)",
+        "try persist(documents: newDocuments, chunks: newChunks, knowledgeVersion: newVersion)",
+        "writeEmbeddingCache(",
         "self.documents = newDocuments",
         "self.chunks = newChunks",
         "self.retriever = newRetriever",
         "private static func enabledChunks(",
     ))
-    and store_file.index("try persist(documents: newDocuments, chunks: newChunks)") < store_file.index("self.documents = newDocuments"),
+    and store_file.index("try persist(documents: newDocuments, chunks: newChunks, knowledgeVersion: newVersion)") < store_file.index("self.documents = newDocuments"),
 )
 check(
     "KnowledgeStore: retrieve + pipeline candidates query (english + chinese, semanticQuery english)",
@@ -472,7 +476,7 @@ check(
         "answers[index].mode = parsed.mode",
         "answers[index].sourceTitles = parsed.sourceTitles",
     ))
-    and pipeline_file.index("let candidates = candidatesProvider(job)") < pipeline_file.index("client.stream(messages: messages)"),
+    and pipeline_file.index("let candidates = candidatesProvider(job)") < pipeline_file.index("client.streamEvents(messages: messages)"),
 )
 parser_file = read(ROOT / "JingYi/AI/AnswerTagParser.swift")
 check(

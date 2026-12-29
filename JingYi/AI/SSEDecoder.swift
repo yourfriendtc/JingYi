@@ -1,7 +1,21 @@
 import Foundation
 
+/// DeepSeek/OpenAI 兼容流式 usage（缺失字段为 nil，绝不写 0）。
+struct LLMUsage: Codable, Equatable, Sendable {
+    let promptTokens: Int?
+    let completionTokens: Int?
+    let promptCacheHitTokens: Int?
+
+    init(promptTokens: Int? = nil, completionTokens: Int? = nil, promptCacheHitTokens: Int? = nil) {
+        self.promptTokens = promptTokens
+        self.completionTokens = completionTokens
+        self.promptCacheHitTokens = promptCacheHitTokens
+    }
+}
+
 enum SSEEvent: Equatable, Sendable {
     case delta(String)
+    case usage(LLMUsage)
     case serverError(String)
     case done
 }
@@ -212,6 +226,10 @@ struct SSEDecoder {
             return
         }
 
+        if let usage = Self.parseUsage(from: object) {
+            events.append(.usage(usage))
+        }
+
         guard let choices = object["choices"] as? [[String: Any]],
               let first = choices.first else {
             return
@@ -248,6 +266,10 @@ struct SSEDecoder {
             return
         }
 
+        if let usage = Self.parseUsage(from: object) {
+            events.append(.usage(usage))
+        }
+
         if let choices = object["choices"] as? [[String: Any]], let first = choices.first {
             if let message = first["message"] as? [String: Any],
                let content = message["content"] as? String,
@@ -262,6 +284,28 @@ struct SSEDecoder {
 
         doneEmitted = true
         events.append(.done)
+    }
+
+    private static func parseUsage(from object: [String: Any]) -> LLMUsage? {
+        guard let usage = object["usage"] as? [String: Any] else { return nil }
+        func intValue(_ value: Any?) -> Int? {
+            guard let value else { return nil }
+            if let number = value as? NSNumber { return number.intValue }
+            if let int = value as? Int { return int }
+            return nil
+        }
+        let prompt = intValue(usage["prompt_tokens"])
+        let completion = intValue(usage["completion_tokens"])
+        var cacheHit = intValue(usage["prompt_cache_hit_tokens"])
+        if cacheHit == nil, let details = usage["prompt_tokens_details"] as? [String: Any] {
+            cacheHit = intValue(details["cached_tokens"])
+        }
+        guard prompt != nil || completion != nil || cacheHit != nil else { return nil }
+        return LLMUsage(
+            promptTokens: prompt,
+            completionTokens: completion,
+            promptCacheHitTokens: cacheHit
+        )
     }
 }
 
@@ -319,6 +363,8 @@ extension SSEDecoder {
             switch event {
             case .delta(let text):
                 continuation.yield(text)
+            case .usage:
+                break
             case .serverError(let message):
                 continuation.finish(throwing: SSEStreamError.serverError(message))
                 return true

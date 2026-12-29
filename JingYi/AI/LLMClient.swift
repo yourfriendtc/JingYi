@@ -43,6 +43,15 @@ struct LLMThinkingConfig: Encodable, Equatable, Sendable {
     let type: String
 }
 
+/// DeepSeek 默认 host 启用 stream_options.include_usage；其他兼容服务不发送。
+struct LLMStreamOptions: Encodable, Equatable, Sendable {
+    let includeUsage: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case includeUsage = "include_usage"
+    }
+}
+
 /// 请求体（docs/03 §3.1）：`model`、`messages`、`stream: true`、`temperature`、`max_tokens`；
 /// `thinking` 仅对 `deepseek-flash` / `deepseek-v4-pro` 发送，其他 OpenAI 兼容模型不发送该字段。
 struct LLMChatRequest: Encodable, Equatable, Sendable {
@@ -52,6 +61,7 @@ struct LLMChatRequest: Encodable, Equatable, Sendable {
     let temperature: Double
     let maxTokens: Int
     let thinking: LLMThinkingConfig?
+    let streamOptions: LLMStreamOptions?
 
     enum CodingKeys: String, CodingKey {
         case model
@@ -60,6 +70,7 @@ struct LLMChatRequest: Encodable, Equatable, Sendable {
         case temperature
         case maxTokens = "max_tokens"
         case thinking
+        case streamOptions = "stream_options"
     }
 }
 
@@ -202,16 +213,51 @@ enum LLMRequestBuilder {
             stream: true,
             temperature: configuration.temperature,
             maxTokens: configuration.maxTokens,
-            thinking: thinkingConfig(for: configuration.model)
+            thinking: thinkingConfig(for: configuration.model),
+            streamOptions: streamOptions(for: url)
         )
         request.httpBody = try JSONEncoder().encode(body)
         return request
     }
+
+    /// 仅 DeepSeek 默认 host 发送 stream_options.include_usage=true；其他自定义服务不发送。
+    static func streamOptions(for url: URL) -> LLMStreamOptions? {
+        let host = url.host?.lowercased() ?? ""
+        return host == "api.deepseek.com" ? LLMStreamOptions(includeUsage: true) : nil
+    }
+}
+
+/// 第二段回答 LLM 的归一化流式事件：逐 delta 产出模型原始文本；流末尾可产出 usage。
+enum LLMStreamEvent: Equatable, Sendable {
+    case delta(String)
+    case usage(LLMUsage)
 }
 
 /// 第二段回答 LLM 的归一化流式协议：逐 delta 产出模型原始文本（含 `<use>` 等协议标签，由 `AnswerTagParser` 消费）。
 protocol LLMClient: AnyObject {
     func stream(messages: [ChatMessage]) -> AsyncThrowingStream<String, Error>
+    func streamEvents(messages: [ChatMessage]) -> AsyncThrowingStream<LLMStreamEvent, Error>
+}
+
+extension LLMClient {
+    /// 默认兼容实现：旧 fake/客户端只需实现 `stream(messages:)`，usage 缺失为 nil。
+    func streamEvents(messages: [ChatMessage]) -> AsyncThrowingStream<LLMStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await delta in self.stream(messages: messages) {
+                        continuation.yield(.delta(delta))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
 }
 
 /// OpenAI 兼容 Chat Completions 流式客户端（docs/03 §3）。
@@ -233,6 +279,26 @@ final class OpenAICompatibleLLMClient: LLMClient {
     }
 
     func stream(messages: [ChatMessage]) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await event in self.streamEvents(messages: messages) {
+                        if case .delta(let text) = event {
+                            continuation.yield(text)
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    func streamEvents(messages: [ChatMessage]) -> AsyncThrowingStream<LLMStreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -283,7 +349,7 @@ final class OpenAICompatibleLLMClient: LLMClient {
     private func consumeLines(
         from bytes: URLSession.AsyncBytes,
         decoder: inout SSEDecoder,
-        continuation: AsyncThrowingStream<String, Error>.Continuation
+        continuation: AsyncThrowingStream<LLMStreamEvent, Error>.Continuation
     ) async throws -> Bool {
         var lineBytes: [UInt8] = []
         var sawCarriageReturn = false
@@ -317,12 +383,14 @@ final class OpenAICompatibleLLMClient: LLMClient {
     /// 返回 true 表示流已结束（done / 错误帧）。
     private static func finishIfNeeded(
         _ events: [SSEEvent],
-        continuation: AsyncThrowingStream<String, Error>.Continuation
+        continuation: AsyncThrowingStream<LLMStreamEvent, Error>.Continuation
     ) -> Bool {
         for event in events {
             switch event {
             case .delta(let text):
-                continuation.yield(text)
+                continuation.yield(.delta(text))
+            case .usage(let usage):
+                continuation.yield(.usage(usage))
             case .serverError:
                 continuation.finish(throwing: LLMClientError.streamError("AI 服务返回错误"))
                 return true

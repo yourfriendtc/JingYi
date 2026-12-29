@@ -25,6 +25,16 @@ struct SettingsHomeView: View {
                     Text("麦克风权限：\(model.microphoneStatus == .granted ? "已授权" : "未授权")")
                 }
 
+                Section("面试模式") {
+                    Toggle("面试模式", isOn: Binding(
+                        get: { model.interviewMode },
+                        set: { model.setInterviewMode($0) }
+                    ))
+                    Text("开：只自动回答最终问句；陈述不生成回答，但字幕照常显示；新的最终问句到来时取消正在生成或排队的旧回答并立即回答新问题。关：课堂模式（陈述自动解释；新问题不抢占当前回答）。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("麦克风") {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -82,6 +92,9 @@ struct SettingsHomeView: View {
                     }
                     NavigationLink("显示设置") {
                         DisplaySettingsView(store: model.displaySettings, embedded: true)
+                    }
+                    NavigationLink("运行统计") {
+                        UsageStatisticsView(store: model.metricsStore)
                     }
                     NavigationLink("隐私与数据") {
                         PrivacySettingsView(model: model)

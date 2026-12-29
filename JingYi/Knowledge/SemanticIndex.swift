@@ -50,27 +50,45 @@ struct SemanticIndex: Sendable {
 
     static let maxResults = 12
     static let minimumSimilarity = 0.15
+    static let cacheAlgorithmVersion = EmbeddingCacheFile.currentAlgorithmVersion
 
     let identifier: String
     let isAvailable: Bool
     private let entries: [Entry]
+    let cacheEntries: [String: CachedEmbedding]
 
-    init(chunks: [KnowledgeChunk], embedder: SemanticEmbedder) {
+    init(
+        chunks: [KnowledgeChunk],
+        embedder: SemanticEmbedder,
+        cachedEmbeddings: [String: CachedEmbedding] = [:]
+    ) {
         self.identifier = embedder.identifier
         guard embedder.isAvailable else {
             self.isAvailable = false
             self.entries = []
+            self.cacheEntries = [:]
             return
         }
 
         var built: [Entry] = []
+        var builtCache: [String: CachedEmbedding] = [:]
         for chunk in chunks {
             let text = Self.embeddingText(for: chunk)
+            let hash = EmbeddingCacheFile.textHash(for: text)
+            if let cached = cachedEmbeddings[chunk.id],
+               cached.textHash == hash,
+               !cached.vector.isEmpty {
+                built.append(Entry(chunkID: chunk.id, vector: cached.vector))
+                builtCache[chunk.id] = cached
+                continue
+            }
             guard let vector = embedder.embedding(for: text), !vector.isEmpty else { continue }
             built.append(Entry(chunkID: chunk.id, vector: vector))
+            builtCache[chunk.id] = CachedEmbedding(textHash: hash, vector: vector)
         }
         self.isAvailable = true
         self.entries = built
+        self.cacheEntries = builtCache
     }
 
     func search(query: String, embedder: SemanticEmbedder, limit: Int = 12) -> [Hit] {

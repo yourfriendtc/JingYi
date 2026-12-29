@@ -47,9 +47,11 @@ final class FakeLLMClient: LLMClient {
     private var recordedRequests: [[ChatMessage]] = []
     private var activeCount = 0
     private var maxActive = 0
+    let usage: LLMUsage?
 
-    init(scripts: [[FakeLLMStep]] = []) {
+    init(scripts: [[FakeLLMStep]] = [], usage: LLMUsage? = nil) {
         self.scripts = scripts
+        self.usage = usage
     }
 
     var requests: [[ChatMessage]] {
@@ -116,6 +118,27 @@ final class FakeLLMClient: LLMClient {
                     finishOnce(LLMClientError.cancelled)
                 } else {
                     finishOnce(nil)
+                }
+            }
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    func streamEvents(messages: [ChatMessage]) -> AsyncThrowingStream<LLMStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await delta in self.stream(messages: messages) {
+                        continuation.yield(.delta(delta))
+                    }
+                    if let usage = self.usage {
+                        continuation.yield(.usage(usage))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
             }
             continuation.onTermination = { _ in

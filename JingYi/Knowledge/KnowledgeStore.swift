@@ -28,19 +28,42 @@ final class KnowledgeStore {
     static let quickAddStableID = "quick-add"
     static let quickAddTitle = "我的问答"
     static let snapshotFileName = "documents.json"
+    static let embeddingCacheFileName = EmbeddingCacheFile.fileName
 
     private struct PersistedKnowledge: Codable {
         var documents: [PreparedDocument]
         var chunks: [KnowledgeChunk]
+        var knowledgeVersion: String
+
+        init(documents: [PreparedDocument], chunks: [KnowledgeChunk], knowledgeVersion: String) {
+            self.documents = documents
+            self.chunks = chunks
+            self.knowledgeVersion = knowledgeVersion
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case documents
+            case chunks
+            case knowledgeVersion
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.documents = try container.decode([PreparedDocument].self, forKey: .documents)
+            self.chunks = try container.decode([KnowledgeChunk].self, forKey: .chunks)
+            self.knowledgeVersion = try container.decodeIfPresent(String.self, forKey: .knowledgeVersion) ?? "0"
+        }
     }
 
     @ObservationIgnored private let directoryURL: URL
     @ObservationIgnored private let snapshotURL: URL
+    @ObservationIgnored private let embeddingCacheURL: URL
     @ObservationIgnored private let embedder: SemanticEmbedder
     @ObservationIgnored private let fileManager: FileManager
 
     private(set) var documents: [PreparedDocument] = []
     private(set) var chunks: [KnowledgeChunk] = []
+    private(set) var knowledgeVersion: String = "0"
     private var retriever: PreparedRetriever
 
     init(
@@ -51,6 +74,7 @@ final class KnowledgeStore {
         let resolvedDirectory = directory ?? Self.defaultDirectory(fileManager: fileManager)
         self.directoryURL = resolvedDirectory
         self.snapshotURL = resolvedDirectory.appendingPathComponent(Self.snapshotFileName, isDirectory: false)
+        self.embeddingCacheURL = resolvedDirectory.appendingPathComponent(Self.embeddingCacheFileName, isDirectory: false)
         self.embedder = embedder
         self.fileManager = fileManager
         self.retriever = PreparedRetriever(chunks: [], embedder: embedder)
@@ -59,10 +83,28 @@ final class KnowledgeStore {
            let persisted = try? JSONDecoder().decode(PersistedKnowledge.self, from: data) {
             self.documents = persisted.documents
             self.chunks = persisted.chunks
-            self.retriever = PreparedRetriever(
-                chunks: Self.enabledChunks(documents: persisted.documents, chunks: persisted.chunks),
-                embedder: embedder
+            self.knowledgeVersion = persisted.knowledgeVersion
+            let cached = Self.loadValidEmbeddingCache(
+                url: embeddingCacheURL,
+                embedderIdentifier: embedder.identifier,
+                knowledgeVersion: persisted.knowledgeVersion
             )
+            let built = PreparedRetriever(
+                chunks: Self.enabledChunks(documents: persisted.documents, chunks: persisted.chunks),
+                embedder: embedder,
+                cachedEmbeddings: cached ?? [:]
+            )
+            self.retriever = built
+            if built.isSemanticAvailable {
+                try? Self.writeEmbeddingCache(
+                    url: embeddingCacheURL,
+                    directoryURL: resolvedDirectory,
+                    embedderIdentifier: embedder.identifier,
+                    knowledgeVersion: persisted.knowledgeVersion,
+                    entries: built.embeddingCacheEntries,
+                    fileManager: fileManager
+                )
+            }
         }
     }
 
@@ -263,28 +305,90 @@ final class KnowledgeStore {
 
     /// 事务化：先构建新索引，再原子写盘，成功后才替换内存状态。
     private func apply(documents newDocuments: [PreparedDocument], chunks newChunks: [KnowledgeChunk]) throws {
+        let newVersion = Self.nextKnowledgeVersion(from: knowledgeVersion)
         let newRetriever = PreparedRetriever(
             chunks: Self.enabledChunks(documents: newDocuments, chunks: newChunks),
             embedder: embedder
         )
-        try persist(documents: newDocuments, chunks: newChunks)
+        if newRetriever.isSemanticAvailable {
+            do {
+                try Self.writeEmbeddingCache(
+                    url: embeddingCacheURL,
+                    directoryURL: directoryURL,
+                    embedderIdentifier: embedder.identifier,
+                    knowledgeVersion: newVersion,
+                    entries: newRetriever.embeddingCacheEntries,
+                    fileManager: fileManager
+                )
+            } catch {
+                throw KnowledgeStoreError.persistenceFailed
+            }
+        }
+        try persist(documents: newDocuments, chunks: newChunks, knowledgeVersion: newVersion)
         self.documents = newDocuments
         self.chunks = newChunks
         self.retriever = newRetriever
+        self.knowledgeVersion = newVersion
     }
 
-    private func persist(documents: [PreparedDocument], chunks: [KnowledgeChunk]) throws {
+    private func persist(
+        documents: [PreparedDocument],
+        chunks: [KnowledgeChunk],
+        knowledgeVersion: String
+    ) throws {
         do {
             try fileManager.createDirectory(
                 at: directoryURL,
                 withIntermediateDirectories: true,
                 attributes: nil
             )
-            let snapshot = PersistedKnowledge(documents: documents, chunks: chunks)
+            let snapshot = PersistedKnowledge(
+                documents: documents,
+                chunks: chunks,
+                knowledgeVersion: knowledgeVersion
+            )
             let data = try JSONEncoder().encode(snapshot)
             try data.write(to: snapshotURL, options: .atomic)
         } catch {
             throw KnowledgeStoreError.persistenceFailed
         }
+    }
+
+    static func nextKnowledgeVersion(from current: String) -> String {
+        if let value = Int(current) {
+            return String(value + 1)
+        }
+        return "1"
+    }
+
+    private static func loadValidEmbeddingCache(
+        url: URL,
+        embedderIdentifier: String,
+        knowledgeVersion: String
+    ) -> [String: CachedEmbedding]? {
+        guard let data = try? Data(contentsOf: url),
+              let cache = try? JSONDecoder().decode(EmbeddingCacheFile.self, from: data),
+              cache.isValid(embedderIdentifier: embedderIdentifier, knowledgeVersion: knowledgeVersion) else {
+            return nil
+        }
+        return cache.entries
+    }
+
+    private static func writeEmbeddingCache(
+        url: URL,
+        directoryURL: URL,
+        embedderIdentifier: String,
+        knowledgeVersion: String,
+        entries: [String: CachedEmbedding],
+        fileManager: FileManager
+    ) throws {
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true, attributes: nil)
+        let cache = EmbeddingCacheFile(
+            embedderIdentifier: embedderIdentifier,
+            knowledgeVersion: knowledgeVersion,
+            entries: entries
+        )
+        let data = try JSONEncoder().encode(cache)
+        try data.write(to: url, options: .atomic)
     }
 }

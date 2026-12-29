@@ -50,6 +50,8 @@ struct AnswerPromptInput: Sendable {
 
 /// 提示词构造器（docs/05 §1–§3）。system prompt 保留 v1.2 docs/05 §2 原文，并追加第一人称规则覆盖。
 enum AnswerPromptBuilder {
+    /// 提示词契约版本：提示词内容变化时递增，使答案缓存自然失效。
+    static let promptVersion = "jp-2026-12-29-fp1"
     static let maxTargetChars = 1500
     static let maxContextCount = 4
     static let maxContextLineChars = 300

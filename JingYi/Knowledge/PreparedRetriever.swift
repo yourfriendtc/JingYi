@@ -1,5 +1,29 @@
 import Foundation
 
+private final class PreparedRetrievalResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lexical: [BM25Index.Hit] = []
+    private var semantic: [SemanticIndex.Hit] = []
+
+    func setLexical(_ hits: [BM25Index.Hit]) {
+        lock.lock()
+        lexical = hits
+        lock.unlock()
+    }
+
+    func setSemantic(_ hits: [SemanticIndex.Hit]) {
+        lock.lock()
+        semantic = hits
+        lock.unlock()
+    }
+
+    func values() -> ([BM25Index.Hit], [SemanticIndex.Hit]) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (lexical, semantic)
+    }
+}
+
 /// 备课混合检索（docs/04 §5.4–5.5）：
 /// BM25 top 12 + 英文句向量语义 top 12（不可用则只用 BM25）→ RRF 融合 → 稳定排序 top 8 →
 /// 单候选 ≤1500 字符截断 + `…（已截断）` → 总字符预算 ≤6000 → promptID P1…P8。
@@ -38,7 +62,15 @@ struct PreparedRetriever: Sendable {
         semanticIndex.isAvailable && embedder.isAvailable
     }
 
-    init(chunks: [KnowledgeChunk], embedder: SemanticEmbedder = NLSentenceEmbedder()) {
+    var embeddingCacheEntries: [String: CachedEmbedding] {
+        semanticIndex.cacheEntries
+    }
+
+    init(
+        chunks: [KnowledgeChunk],
+        embedder: SemanticEmbedder = NLSentenceEmbedder(),
+        cachedEmbeddings: [String: CachedEmbedding] = [:]
+    ) {
         self.chunkCount = chunks.count
         var map: [String: KnowledgeChunk] = [:]
         for chunk in chunks {
@@ -46,7 +78,11 @@ struct PreparedRetriever: Sendable {
         }
         self.chunksByID = map
         self.lexicalIndex = BM25Index(chunks: chunks)
-        self.semanticIndex = SemanticIndex(chunks: chunks, embedder: embedder)
+        self.semanticIndex = SemanticIndex(
+            chunks: chunks,
+            embedder: embedder,
+            cachedEmbeddings: cachedEmbeddings
+        )
         self.embedder = embedder
     }
 
@@ -55,16 +91,34 @@ struct PreparedRetriever: Sendable {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuery.isEmpty, chunkCount > 0 else { return [] }
 
-        let lexicalHits = lexicalIndex.search(query: trimmedQuery, limit: Self.lexicalLimit)
         let semanticText: String = {
             let candidate = semanticQuery?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return candidate.isEmpty ? trimmedQuery : candidate
         }()
-        let semanticHits = semanticIndex.search(
-            query: semanticText,
-            embedder: embedder,
-            limit: Self.semanticLimit
-        )
+
+        let lexicalIndex = self.lexicalIndex
+        let semanticIndex = self.semanticIndex
+        let embedder = self.embedder
+        let resultBox = PreparedRetrievalResultBox()
+        let group = DispatchGroup()
+        let queue = DispatchQueue.global(qos: .userInitiated)
+
+        group.enter()
+        queue.async {
+            resultBox.setLexical(lexicalIndex.search(query: trimmedQuery, limit: Self.lexicalLimit))
+            group.leave()
+        }
+        group.enter()
+        queue.async {
+            resultBox.setSemantic(semanticIndex.search(
+                query: semanticText,
+                embedder: embedder,
+                limit: Self.semanticLimit
+            ))
+            group.leave()
+        }
+        group.wait()
+        let (lexicalHits, semanticHits) = resultBox.values()
 
         var lexicalRanks: [String: Int] = [:]
         var lexicalScores: [String: Double] = [:]

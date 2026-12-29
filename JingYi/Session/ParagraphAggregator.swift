@@ -5,6 +5,8 @@ final class ParagraphAggregator {
     private let policy: AutoAnswerPolicy
     private let scheduler: SessionScheduling
     var onProposal: (@MainActor (AnswerProposal) -> Void)?
+    /// 面试模式：陈述只保留字幕/历史，不进入 pending、不生成 statement 回答。
+    var interviewMode: Bool = false
 
     private var pending: [CaptionSegment] = []
     private var pendingStartedAt: Date?
@@ -40,7 +42,7 @@ final class ParagraphAggregator {
 
         if QuestionDetector.isQuestion(english: segment.english, chinese: segment.chinese) {
             emitQuestion(segment)
-        } else {
+        } else if !interviewMode {
             handleStatement(segment)
         }
     }

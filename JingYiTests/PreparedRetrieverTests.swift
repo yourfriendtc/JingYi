@@ -177,4 +177,47 @@ final class PreparedRetrieverTests: XCTestCase {
         XCTAssertTrue(retriever.retrieve(query: "").isEmpty)
         XCTAssertTrue(retriever.retrieve(query: "   \n ").isEmpty)
     }
+
+    func testChineseAliasQueryHitsRetrievedChunkWithDisabledSemantic() {
+        let aliasChunk = makeTestChunk(
+            id: "zh-alias",
+            question: "What is photosynthesis?",
+            aliases: ["光合作用"],
+            answerEn: "Photosynthesis converts light into chemical energy."
+        )
+        let otherChunk = makeTestChunk(
+            id: "other",
+            question: "What is sleep?",
+            answerEn: "Sleep helps memory."
+        )
+        let retriever = PreparedRetriever(chunks: [aliasChunk, otherChunk], embedder: DisabledSemanticEmbedder())
+        let hits = retriever.retrieve(query: "光合作用")
+        XCTAssertTrue(hits.contains(where: { $0.chunk.id == "zh-alias" }))
+        XCTAssertFalse(hits.contains(where: { $0.chunk.id == "other" }))
+    }
+
+    func testBM25AndSemanticRunInParallelAndFuseDeterministically() {
+        let lex = makeTestChunk(id: "lex", question: "photosynthesis light", answerEn: "answer")
+        let sem = makeTestChunk(id: "sem", question: "zzz", answerEn: "answer")
+        let both = makeTestChunk(id: "both", question: "photosynthesis", answerEn: "answer")
+        let embedder = FakeSemanticEmbedder(vectors: [
+            SemanticIndex.embeddingText(for: lex): [0, 1],
+            SemanticIndex.embeddingText(for: sem): [1, 0],
+            SemanticIndex.embeddingText(for: both): [1, 0],
+            "photosynthesis": [1, 0]
+        ])
+        let retriever = PreparedRetriever(chunks: [lex, sem, both], embedder: embedder)
+        let first = retriever.retrieve(query: "photosynthesis", semanticQuery: "photosynthesis")
+        let second = retriever.retrieve(query: "photosynthesis", semanticQuery: "photosynthesis")
+
+        XCTAssertEqual(first.map(\.chunk.id), second.map(\.chunk.id))
+        XCTAssertEqual(first.map(\.promptID), second.map(\.promptID))
+        XCTAssertEqual(first.count, 3)
+        XCTAssertLessThanOrEqual(first.count, PreparedRetriever.topK)
+        XCTAssertEqual(first.first?.chunk.id, "both", "BM25 + 语义双命中排第一")
+        XCTAssertNotNil(first.first?.lexicalScore)
+        XCTAssertNotNil(first.first?.semanticScore)
+        let totalChars = first.reduce(0) { $0 + ($1.renderedText?.count ?? 0) } + 2 * max(0, first.count - 1)
+        XCTAssertLessThanOrEqual(totalChars, PreparedRetriever.maxTotalChars)
+    }
 }

@@ -24,13 +24,15 @@ final class AnswerPipelineTests: XCTestCase {
 
     private func makePipeline(
         client: FakeLLMClient,
-        candidatesProvider: @escaping @MainActor (AnswerJob) -> [KnowledgeHit] = { _ in [] }
+        candidatesProvider: @escaping @MainActor (AnswerJob) -> [KnowledgeHit] = { _ in [] },
+        interviewMode: Bool = false
     ) -> AnswerPipeline {
         AnswerPipeline(
             client: client,
             candidatesProvider: candidatesProvider,
             retryDelay: 0,
-            sleep: { _ in }
+            sleep: { _ in },
+            interviewMode: interviewMode
         )
     }
 
@@ -597,5 +599,98 @@ final class AnswerPipelineTests: XCTestCase {
         }
         XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [first.id], "failed 不替换已完成的最终答案")
         XCTAssertEqual(pipeline.currentFinalAnswer?.id, first.id)
+    }
+
+    // MARK: - Interview mode preemption
+
+    func testInterviewModeNewQuestionPreemptsStreamingAndOldPartialHidden() async {
+        let gateOld = AsyncGate()
+        let gateNew = AsyncGate()
+        let client = FakeLLMClient(scripts: [
+            [generalAnswer(zh: "旧回答", en: "Old answer")],
+            [
+                .delta("<use>general</use><sources>none</sources><zh>旧半成品</zh>"),
+                .wait(gateOld),
+                .delta("<zh>迟到</zh>")
+            ],
+            [
+                .delta("<use>general</use><sources>none</sources><zh>新回答</zh>"),
+                .wait(gateNew),
+                .delta("<en>New answer</en>")
+            ]
+        ])
+        let pipeline = makePipeline(client: client, interviewMode: true)
+        let q1 = makeJob(english: "Why does sleep matter for memory?")
+        let q2 = makeJob(english: "How do cells repair DNA damage?")
+        let q3 = makeJob(english: "What is photosynthesis?")
+
+        pipeline.enqueue(q1)
+        await waitUntilCondition { pipeline.answers.first?.status == .completed }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q1.id])
+
+        pipeline.enqueue(q2)
+        await waitUntilCondition {
+            pipeline.answers.count == 2 &&
+            pipeline.answers[1].status == .streaming &&
+            pipeline.answers[1].chinese == "旧半成品"
+        }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q1.id])
+
+        pipeline.enqueue(q3)
+        await waitUntilCondition {
+            pipeline.answers.count == 3 && pipeline.answers[2].status == .streaming
+        }
+        XCTAssertEqual(pipeline.answers[1].status, .cancelled)
+        XCTAssertFalse(AnswerPresentation.isVisible(pipeline.answers[1]))
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q1.id], "旧最终答案保持到新答案完成")
+        XCTAssertEqual(client.requestCount, 3)
+
+        gateOld.open()
+        try? await Task.sleep(nanoseconds: 5_000_000)
+        XCTAssertEqual(pipeline.answers[1].status, .cancelled)
+        XCTAssertEqual(pipeline.answers[1].chinese, "旧半成品")
+        XCTAssertEqual(pipeline.answers[2].chinese, "新回答", "旧任务迟到 delta 不得污染新回答")
+
+        gateNew.open()
+        await waitUntilCondition { pipeline.answers[2].status == .completed }
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [q3.id])
+        XCTAssertEqual(pipeline.visibleAnswers.first?.english, "New answer")
+    }
+
+    func testInterviewModePreemptionCancelsQueuedOldJobs() async {
+        let gate = AsyncGate()
+        let client = FakeLLMClient(scripts: [
+            [
+                .delta("<use>general</use><sources>none</sources><zh>运行中</zh>"),
+                .wait(gate)
+            ],
+            [generalAnswer(zh: "新回答", en: "New answer")]
+        ])
+        let pipeline = makePipeline(client: client, interviewMode: true)
+        let running = makeJob(english: "Why one?")
+        let queuedStatement1 = makeJob(kind: .statement, english: "Statement one.", chinese: "陈述一。")
+        let queuedStatement2 = makeJob(kind: .statement, english: "Statement two.", chinese: "陈述二。")
+        let newQuestion = makeJob(english: "Why three?")
+
+        pipeline.enqueue(running)
+        await waitUntilCondition {
+            pipeline.answers.first?.status == .streaming && pipeline.runningJobID == running.id
+        }
+        pipeline.enqueue(queuedStatement1)
+        pipeline.enqueue(queuedStatement2)
+        XCTAssertEqual(pipeline.pendingJobCount, 2)
+
+        pipeline.enqueue(newQuestion)
+        await waitUntilCondition {
+            pipeline.answers.count == 4 && pipeline.answers[3].status == .completed
+        }
+        XCTAssertEqual(pipeline.answers[0].status, .cancelled)
+        XCTAssertEqual(pipeline.answers[1].status, .cancelled)
+        XCTAssertEqual(pipeline.answers[2].status, .cancelled)
+        XCTAssertEqual(pipeline.answers[3].status, .completed)
+        XCTAssertEqual(pipeline.pendingJobCount, 0)
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [newQuestion.id])
+        XCTAssertEqual(client.requestCount, 2, "旧 queued 任务不调用 LLM")
+        gate.open()
     }
 }

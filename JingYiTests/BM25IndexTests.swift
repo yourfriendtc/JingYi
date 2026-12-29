@@ -143,4 +143,68 @@ final class BM25IndexTests: XCTestCase {
         XCTAssertTrue(index.search(query: "   ").isEmpty)
         XCTAssertTrue(index.search(query: "").isEmpty)
     }
+
+    func testChineseAliasAndKeywordHit() {
+        let aliasChunk = makeChunk(
+            id: "alias-zh",
+            question: "alpha",
+            aliases: ["叶绿体"],
+            answerEn: "answer"
+        )
+        let keywordChunk = makeChunk(
+            id: "keyword-zh",
+            question: "beta",
+            keywords: ["线粒体"],
+            answerEn: "answer"
+        )
+        let bodyChunk = makeChunk(
+            id: "body-zh",
+            question: "gamma",
+            answerZh: "叶绿体",
+            answerEn: "answer"
+        )
+        let unrelated = makeChunk(
+            id: "unrelated",
+            question: "sleep",
+            answerZh: "睡眠帮助记忆。",
+            answerEn: "Sleep helps memory."
+        )
+        let index = BM25Index(chunks: [aliasChunk, keywordChunk, bodyChunk, unrelated])
+
+        let aliasHits = index.search(query: "叶绿体")
+        XCTAssertTrue(aliasHits.contains(where: { $0.chunkID == "alias-zh" }))
+        XCTAssertTrue(aliasHits.contains(where: { $0.chunkID == "body-zh" }))
+        XCTAssertEqual(aliasHits.first?.chunkID, "alias-zh", "alias 权重高于 body")
+        XCTAssertFalse(aliasHits.contains(where: { $0.chunkID == "unrelated" }))
+
+        let keywordHits = index.search(query: "线粒体")
+        XCTAssertTrue(keywordHits.contains(where: { $0.chunkID == "keyword-zh" }))
+        XCTAssertFalse(keywordHits.contains(where: { $0.chunkID == "unrelated" }))
+    }
+
+    func testFieldWeightsQuestionAliasKeywordTitleAboveAnswer() {
+        let weights = BM25FieldWeights.default
+        XCTAssertEqual(weights.question, 3.0, accuracy: 0.0001)
+        XCTAssertEqual(weights.aliases, 2.5, accuracy: 0.0001)
+        XCTAssertEqual(weights.keywords, 2.0, accuracy: 0.0001)
+        XCTAssertEqual(weights.title, 1.5, accuracy: 0.0001)
+        XCTAssertEqual(weights.body, 1.0, accuracy: 0.0001)
+        XCTAssertGreaterThan(weights.question, weights.aliases)
+        XCTAssertGreaterThan(weights.aliases, weights.keywords)
+        XCTAssertGreaterThan(weights.keywords, weights.title)
+        XCTAssertGreaterThan(weights.title, weights.body)
+
+        let token = "weightsignal"
+        let chunks = [
+            makeChunk(id: "question", question: "\(token) q", answerEn: "x", documentTitle: "doc"),
+            makeChunk(id: "alias", question: "q", aliases: [token], answerEn: "x", documentTitle: "doc"),
+            makeChunk(id: "keyword", question: "q", keywords: [token], answerEn: "x", documentTitle: "doc"),
+            makeChunk(id: "title", question: "q", itemTitle: token, answerEn: "x", documentTitle: "doc"),
+            makeChunk(id: "answer", question: "q", answerEn: token, documentTitle: "doc")
+        ]
+        let index = BM25Index(chunks: chunks)
+        let hits = index.search(query: token)
+        let order = hits.map(\.chunkID)
+        XCTAssertEqual(order, ["question", "alias", "keyword", "title", "answer"])
+    }
 }

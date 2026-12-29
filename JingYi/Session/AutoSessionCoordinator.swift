@@ -12,6 +12,7 @@ final class AutoSessionCoordinator {
 
     @ObservationIgnored private let engine: SpeechTranslationEngine
     let pipeline: AnswerPipeline
+    let interviewMode: Bool
     @ObservationIgnored private let aggregator: ParagraphAggregator
     @ObservationIgnored private let scheduler: SessionScheduling
     @ObservationIgnored private var recentAnsweredQuestions: [(normalized: String, at: Date)] = []
@@ -33,19 +34,31 @@ final class AutoSessionCoordinator {
         candidatesProvider: @escaping @MainActor (AnswerJob) -> [KnowledgeHit] = { _ in [] },
         retryDelay: TimeInterval = 1.0,
         retrySleep: @escaping @Sendable (TimeInterval) async -> Void = defaultAnswerPipelineSleep,
-        isDemo: Bool = false
+        isDemo: Bool = false,
+        interviewMode: Bool = false,
+        answerCache: AnswerCache = AnswerCache(),
+        answerCacheEnvironmentProvider: @escaping @MainActor () -> AnswerCacheEnvironment? = { nil },
+        knowledgeVersionProvider: @escaping @MainActor () -> String = { "0" },
+        now: @escaping () -> Date = Date.init
     ) {
         self.engine = engine
         self.isDemo = isDemo
+        self.interviewMode = interviewMode
         let resolvedScheduler = scheduler ?? TaskSessionScheduler()
         self.scheduler = resolvedScheduler
         self.pipeline = AnswerPipeline(
             client: llmClient,
             candidatesProvider: candidatesProvider,
             retryDelay: retryDelay,
-            sleep: retrySleep
+            sleep: retrySleep,
+            interviewMode: interviewMode,
+            answerCache: answerCache,
+            answerCacheEnvironmentProvider: answerCacheEnvironmentProvider,
+            knowledgeVersionProvider: knowledgeVersionProvider,
+            now: now
         )
         self.aggregator = ParagraphAggregator(policy: policy, scheduler: resolvedScheduler)
+        self.aggregator.interviewMode = interviewMode
         self.aggregator.onProposal = { [weak self] proposal in
             self?.handle(proposal)
         }

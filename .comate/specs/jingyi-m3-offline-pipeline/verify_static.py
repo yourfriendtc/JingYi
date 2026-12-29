@@ -445,7 +445,7 @@ check(
         "markCancelled(droppedJob.id)",
         "startWorkerIfNeeded()",
         "AnswerPromptBuilder.build(AnswerPromptInput(",
-        "client.stream(messages: messages)",
+        "client.streamEvents(messages: messages)",
         "var parser = AnswerTagParser()",
         "let parsed = parser.ingest(delta)",
         "let final = parser.finish(validSourceIDs: validSourceIDs, titles: titles)",

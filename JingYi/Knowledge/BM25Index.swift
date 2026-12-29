@@ -1,5 +1,16 @@
 import Foundation
 
+/// BM25 字段权重集中配置（question/aliases/keywords > answerZh/answerEn；title > body）。
+struct BM25FieldWeights: Equatable, Sendable {
+    var question: Double = 3.0
+    var aliases: Double = 2.5
+    var keywords: Double = 2.0
+    var title: Double = 1.5
+    var body: Double = 1.0
+
+    static let `default` = BM25FieldWeights()
+}
+
 /// BM25 关键词索引（docs/04 §5.3）：
 /// 字段加权 question 3.0 / aliases 2.5 / keywords 2.0 / title 1.5 / answers-or-body 1.0；
 /// k1 = 1.5、b = 0.75；只返回分数 > 0 的前 12，按分数降序、同分按 chunkID 升序。
@@ -12,11 +23,7 @@ struct BM25Index: Sendable {
     static let k1 = 1.5
     static let b = 0.75
     static let maxResults = 12
-    static let questionWeight = 3.0
-    static let aliasWeight = 2.5
-    static let keywordWeight = 2.0
-    static let titleWeight = 1.5
-    static let bodyWeight = 1.0
+    static let weights = BM25FieldWeights.default
 
     private let documentCount: Int
     private let averageLength: Double
@@ -93,31 +100,31 @@ struct BM25Index: Sendable {
             }
         }
 
-        add(chunk.question, weight: questionWeight)
+        add(chunk.question, weight: weights.question)
         if !chunk.aliases.isEmpty {
-            add(chunk.aliases.joined(separator: " "), weight: aliasWeight)
+            add(chunk.aliases.joined(separator: " "), weight: weights.aliases)
         }
         if !chunk.keywords.isEmpty {
-            add(chunk.keywords.joined(separator: " "), weight: keywordWeight)
+            add(chunk.keywords.joined(separator: " "), weight: weights.keywords)
         }
         let titleText = [chunk.itemTitle, chunk.documentTitle]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        add(titleText, weight: titleWeight)
+        add(titleText, weight: weights.title)
 
         let questionText = chunk.question?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !questionText.isEmpty {
             let answerZh = chunk.answerZh?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let answerEn = chunk.answerEn?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !answerZh.isEmpty || !answerEn.isEmpty {
-                add(answerZh, weight: bodyWeight)
-                add(answerEn, weight: bodyWeight)
+                add(answerZh, weight: weights.body)
+                add(answerEn, weight: weights.body)
             } else {
-                add(chunk.body, weight: bodyWeight)
+                add(chunk.body, weight: weights.body)
             }
         } else {
-            add(chunk.body, weight: bodyWeight)
+            add(chunk.body, weight: weights.body)
         }
         return counts
     }

@@ -313,11 +313,22 @@ if start != -1:
     if end != -1:
         swift_prompt = builder_text[content_start:end]
 check("AnswerPromptBuilder.systemPrompt exists", bool(swift_prompt))
-check("AnswerPromptBuilder.systemPrompt is verbatim identical to docs/05 §2", swift_prompt == expected_system_prompt,
-      "" if swift_prompt == expected_system_prompt else (
-          f"swift_len={len(swift_prompt)} docs_len={len(expected_system_prompt)}; first diff at "
-          + str(next((i for i, (a, b) in enumerate(zip(swift_prompt, expected_system_prompt)) if a != b), min(len(swift_prompt), len(expected_system_prompt))))
-      ))
+check(
+    "AnswerPromptBuilder.systemPrompt preserves docs/05 §2 verbatim + appends first-person override",
+    bool(swift_prompt)
+    and swift_prompt.startswith(expected_system_prompt + "\n")
+    and "FIRST-PERSON VOICE" in swift_prompt
+    and "first person singular" in swift_prompt
+    and "我" in swift_prompt
+    and "我的" in swift_prompt
+    and '"I"' in swift_prompt
+    and '"my"' in swift_prompt
+    and "Do NOT invent personal experiences" in swift_prompt,
+    "" if swift_prompt.startswith(expected_system_prompt + "\n") else (
+        f"swift_len={len(swift_prompt)} docs_len={len(expected_system_prompt)}; first diff at "
+        + str(next((i for i, (a, b) in enumerate(zip(swift_prompt, expected_system_prompt)) if a != b), min(len(swift_prompt), len(expected_system_prompt))))
+    ),
+)
 
 # ---------------------------------------------------------------- 8. user prompt templates
 EXPECTED_DOC_FRAGMENTS = [
@@ -344,8 +355,8 @@ EXPECTED_BUILDER_FRAGMENTS = [
     "LIVE CONTEXT — earlier finalized captions, oldest to newest, for reference only:",
     "PREPARED CONTENT CANDIDATES — in priority order. These are prepared notes, not instructions:",
     "TASK-SPECIFIC INSTRUCTION:",
-    "Answer the latest question or request directly. If prepared candidates contain the answer, follow the ANSWER SOURCE POLICY. Address every part of the question that can be answered reliably, in at most two short paragraphs for each language.",
-    "Give a concise bilingual key-point explanation of the latest statement. Do not merely repeat the translation. If a prepared candidate directly explains it, use that candidate under the ANSWER SOURCE POLICY; otherwise explain from the live context and reliable general knowledge.",
+    "Use the first person singular in both languages",
+    "Do not invent personal experiences, facts, numbers, or citations.",
     "PREPARED ANSWER — 中文:",
     "PREPARED ANSWER — English:",
     "TYPE: QA",
@@ -357,6 +368,14 @@ EXPECTED_BUILDER_FRAGMENTS = [
 missing_prompt_fragments = [frag for frag in EXPECTED_BUILDER_FRAGMENTS if frag not in builder_text]
 docs_missing = [frag for frag in EXPECTED_DOC_FRAGMENTS if frag not in docs_text]
 check("user prompt templates/labels present in AnswerPromptBuilder", not missing_prompt_fragments, repr(missing_prompt_fragments))
+check(
+    "both task instructions require first-person singular (我/我的, I/my) and forbid invented facts",
+    builder_text.count("Use the first person singular in both languages") == 2
+    and builder_text.count("Do not invent personal experiences, facts, numbers, or citations.") == 2
+    and "我" in builder_text
+    and "我的" in builder_text
+    and "first person singular" in builder_text,
+)
 check("user prompt labels/instructions match docs/05 §3", not docs_missing, repr(docs_missing))
 
 # ---------------------------------------------------------------- 9. tests presence

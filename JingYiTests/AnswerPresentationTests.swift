@@ -116,4 +116,27 @@ final class AnswerPresentationTests: XCTestCase {
             XCTAssertEqual(DisplayStyle.scaledFontSize(for: role, scale: 1.5), 22.5, accuracy: 0.0001)
         }
     }
+
+    func testFirstPersonFallbackPreservesFactsAndDoesNotDuplicateExistingFirstPerson() {
+        let chineseThirdPerson = "有丝分裂产生两个体细胞。"
+        XCTAssertEqual(
+            AnswerPresentation.firstPersonChinese(chineseThirdPerson),
+            "我认为：有丝分裂产生两个体细胞。"
+        )
+        XCTAssertEqual(AnswerPresentation.firstPersonChinese("我认为有丝分裂产生两个体细胞。"), "我认为有丝分裂产生两个体细胞。")
+        XCTAssertEqual(AnswerPresentation.firstPersonChinese("我的理解是：有丝分裂产生两个体细胞。"), "我的理解是：有丝分裂产生两个体细胞。")
+        XCTAssertEqual(AnswerPresentation.firstPersonChinese(""), "")
+        XCTAssertEqual(AnswerPresentation.firstPersonChinese("   "), "   ")
+
+        let englishThirdPerson = "Mitosis produces two body cells."
+        XCTAssertEqual(
+            AnswerPresentation.firstPersonEnglish(englishThirdPerson),
+            "I think: Mitosis produces two body cells."
+        )
+        XCTAssertEqual(AnswerPresentation.firstPersonEnglish("I think mitosis produces two body cells."), "I think mitosis produces two body cells.")
+        XCTAssertEqual(AnswerPresentation.firstPersonEnglish("My answer is that mitosis produces two body cells."), "My answer is that mitosis produces two body cells.")
+        XCTAssertEqual(AnswerPresentation.firstPersonEnglish(""), "")
+        XCTAssertEqual(AnswerPresentation.firstPersonEnglish("   "), "   ")
+        XCTAssertTrue(AnswerPresentation.firstPersonEnglish(englishThirdPerson).hasSuffix(englishThirdPerson), "兜底不得改动事实内容")
+    }
 }

@@ -49,14 +49,14 @@ struct AIAnswerColumn: View {
                         .truncationMode(.tail)
                 }
                 if !answer.chinese.isEmpty {
-                    Text(answer.chinese)
+                    Text(AnswerPresentation.firstPersonChinese(answer.chinese))
                         .font(DisplayStyle.font(for: .chineseAnswer, scale: scale))
                         .foregroundStyle(DisplayStyle.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !answer.english.isEmpty {
-                    Text(answer.english)
+                    Text(AnswerPresentation.firstPersonEnglish(answer.english))
                         .font(DisplayStyle.font(for: .englishAnswer, scale: scale))
                         .foregroundStyle(DisplayStyle.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)

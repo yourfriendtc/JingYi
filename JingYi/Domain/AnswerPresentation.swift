@@ -8,6 +8,8 @@ enum AnswerPresentation {
     static let mixedLabel = "备课资料 + AI 补充"
     static let generalLabel = "AI 综合回答"
     static let sourceTitleSeparator = " · "
+    static let chineseFirstPersonPrefix = "我认为："
+    static let englishFirstPersonPrefix = "I think: "
 
     /// 来源标签：`mode == nil` 返回 nil（不显示标签）；`general` 只显示「AI 综合回答」不附来源标题；
     /// `prepared` / `mixed` 可附第一个来源标题（` · 标题`）。
@@ -65,5 +67,26 @@ enum AnswerPresentation {
         let chinese = answer.chinese.trimmingCharacters(in: .whitespacesAndNewlines)
         let english = answer.english.trimmingCharacters(in: .whitespacesAndNewlines)
         return !chinese.isEmpty || !english.isEmpty
+    }
+
+    // MARK: - First-person display fallback（仅展示层，不改事实与协议标签）
+
+    static func firstPersonChinese(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return text }
+        if trimmed.contains("我") { return trimmed }
+        return chineseFirstPersonPrefix + trimmed
+    }
+
+    static func firstPersonEnglish(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return text }
+        if containsEnglishFirstPerson(trimmed) { return trimmed }
+        return englishFirstPersonPrefix + trimmed
+    }
+
+    private static func containsEnglishFirstPerson(_ text: String) -> Bool {
+        let tokens = text.lowercased().split(whereSeparator: { !$0.isLetter })
+        return tokens.contains(where: { String($0) == "i" || String($0) == "my" })
     }
 }

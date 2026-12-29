@@ -570,6 +570,8 @@ check(
         "AnswerPresentation.sourceLabel(mode: answer.mode, sourceTitles: answer.sourceTitles)",
         "AnswerPresentation.errorText(for: answer)",
         "if let error = AnswerPresentation.errorText(for: answer) {",
+        "AnswerPresentation.firstPersonChinese(answer.chinese)",
+        "AnswerPresentation.firstPersonEnglish(answer.english)",
         "DisplayStyle.font(for: .label, scale: scale)",
         "DisplayStyle.font(for: .status, scale: scale)",
         "DisplayStyle.font(for: .chineseAnswer, scale: scale)",

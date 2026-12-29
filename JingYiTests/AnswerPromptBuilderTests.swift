@@ -110,7 +110,42 @@ final class AnswerPromptBuilderTests: XCTestCase {
         XCTAssertTrue(system.contains("<zh>Simplified Chinese answer...</zh>"))
         XCTAssertTrue(system.contains("<en>English answer...</en>"))
         XCTAssertTrue(system.contains("Never force an irrelevant candidate into the answer."))
+        XCTAssertTrue(system.contains("FIRST-PERSON VOICE"))
+        XCTAssertTrue(system.contains("first person singular, required for both QUESTION and STATEMENT"))
+        XCTAssertTrue(system.contains("\"我\" or \"我的\""))
+        XCTAssertTrue(system.contains("\"I\" or \"my\""))
+        XCTAssertTrue(system.contains("我认为…"))
+        XCTAssertTrue(system.contains("我的理解是…"))
+        XCTAssertTrue(system.contains("I think…"))
+        XCTAssertTrue(system.contains("My answer is…"))
+        XCTAssertTrue(system.contains("Do NOT invent personal experiences"))
+        XCTAssertTrue(system.contains("stay faithful to the candidate's original meaning"))
+        XCTAssertTrue(system.contains("QUESTION and STATEMENT tasks"))
         XCTAssertFalse(system.contains("```"))
+    }
+
+    func testBothTaskInstructionsRequireFirstPersonSingular() throws {
+        let questionUser = AnswerPromptBuilder.build(AnswerPromptInput(
+            kind: .question,
+            targetEnglish: "What is ATP?",
+            targetChinese: "什么是 ATP？"
+        ))[1].content
+        let statementUser = AnswerPromptBuilder.build(AnswerPromptInput(
+            kind: .statement,
+            targetEnglish: "Photosynthesis converts light energy into chemical energy.",
+            targetChinese: "光合作用把光能转化为化学能。"
+        ))[1].content
+
+        for user in [questionUser, statementUser] {
+            let instruction = try XCTUnwrap(line(after: "TASK-SPECIFIC INSTRUCTION:\n", in: user))
+            XCTAssertTrue(instruction.contains("first person singular"), "两种任务的指令都必须要求 first person：\(instruction)")
+            XCTAssertTrue(instruction.contains("\"我\" or \"我的\""), "中文必须要求 我/我的：\(instruction)")
+            XCTAssertTrue(instruction.contains("\"I\" or \"my\""), "英文必须要求 I/my：\(instruction)")
+            XCTAssertTrue(instruction.contains("Do not invent personal experiences"), "不得编造个人经历/事实：\(instruction)")
+        }
+
+        XCTAssertTrue(questionUser.contains("TASK: QUESTION"))
+        XCTAssertTrue(statementUser.contains("TASK: STATEMENT"))
     }
 
     // MARK: - QUESTION / STATEMENT templates
@@ -177,7 +212,7 @@ final class AnswerPromptBuilderTests: XCTestCase {
         """
         XCTAssertTrue(user.contains(noteBlock))
 
-        XCTAssertTrue(user.contains("TASK-SPECIFIC INSTRUCTION:\nAnswer the latest question or request directly. If prepared candidates contain the answer, follow the ANSWER SOURCE POLICY. Address every part of the question that can be answered reliably, in at most two short paragraphs for each language."))
+        XCTAssertTrue(user.contains("TASK-SPECIFIC INSTRUCTION:\nAnswer the latest question or request directly. If prepared candidates contain the answer, follow the ANSWER SOURCE POLICY. Address every part of the question that can be answered reliably, in at most two short paragraphs for each language. Use the first person singular in both languages: write the Chinese answer with \"我\" or \"我的\" and the English answer with \"I\" or \"my\" (for example \"我认为…\" / \"I think…\"), as your own direct response. Do not invent personal experiences, facts, numbers, or citations."))
         XCTAssertFalse(user.contains("<use>"))
     }
 
@@ -203,7 +238,7 @@ final class AnswerPromptBuilderTests: XCTestCase {
         ])
         XCTAssertTrue(user.contains("LATEST STATEMENT — ENGLISH TRANSCRIPT:\n\(targetEnglish)\n"))
         XCTAssertTrue(user.contains("LATEST STATEMENT — CHINESE TRANSLATION (may contain errors):\n\(targetChinese)\n"))
-        XCTAssertTrue(user.contains("TASK-SPECIFIC INSTRUCTION:\nGive a concise bilingual key-point explanation of the latest statement. Do not merely repeat the translation. If a prepared candidate directly explains it, use that candidate under the ANSWER SOURCE POLICY; otherwise explain from the live context and reliable general knowledge."))
+        XCTAssertTrue(user.contains("TASK-SPECIFIC INSTRUCTION:\nGive a concise bilingual key-point explanation of the latest statement. Do not merely repeat the translation. If a prepared candidate directly explains it, use that candidate under the ANSWER SOURCE POLICY; otherwise explain from the live context and reliable general knowledge. Use the first person singular in both languages: write the Chinese answer with \"我\" or \"我的\" and the English answer with \"I\" or \"my\" (for example \"我认为…\" / \"I think…\"), as your own direct response. Do not invent personal experiences, facts, numbers, or citations."))
 
         // 目标不在 context 中重复
         XCTAssertEqual(occurrences(of: targetEnglish, in: user), 1)

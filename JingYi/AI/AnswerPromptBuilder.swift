@@ -48,7 +48,7 @@ struct AnswerPromptInput: Sendable {
     }
 }
 
-/// 提示词构造器（docs/05 §1–§3）。system prompt 逐字使用规格原文，不翻译、不删减。
+/// 提示词构造器（docs/05 §1–§3）。system prompt 保留 v1.2 docs/05 §2 原文，并追加第一人称规则覆盖。
 enum AnswerPromptBuilder {
     static let maxTargetChars = 1500
     static let maxContextCount = 4
@@ -82,6 +82,10 @@ Rules for the content:
 - Make them concise enough for live subtitles: for a QUESTION, 1–3 short sentences (at most 2 short paragraphs); for a STATEMENT, 1–2 short sentences giving the key point. If the prepared answer is long, condense it without losing essential qualifications.
 - Use plain text only. No markdown, tables, URLs, or speaker labels.
 - sources may list only candidate IDs that actually appear above. If use is general, write none. If use is prepared or mixed, cite at least one valid candidate.
+FIRST-PERSON VOICE — first person singular, required for both QUESTION and STATEMENT:
+- Write both answers as the responder speaking directly in the first person singular: the Chinese answer MUST use "我" or "我的" (for example "我认为…", "我的理解是…"); the English answer MUST use "I" or "my" (for example "I think…", "My answer is…").
+- This is a wording rule only. Do NOT invent personal experiences, anecdotes, facts, numbers, or citations to sound personal. When using prepared content, stay faithful to the candidate's original meaning, facts, numbers, names, and qualifications while phrasing the answer in the first person.
+- Apply the same first person singular voice to both QUESTION and STATEMENT tasks.
 """
 
     // MARK: - Build
@@ -112,11 +116,11 @@ Rules for the content:
         case .question:
             task = "QUESTION"
             targetLabel = "LATEST QUESTION"
-            instruction = "Answer the latest question or request directly. If prepared candidates contain the answer, follow the ANSWER SOURCE POLICY. Address every part of the question that can be answered reliably, in at most two short paragraphs for each language."
+            instruction = "Answer the latest question or request directly. If prepared candidates contain the answer, follow the ANSWER SOURCE POLICY. Address every part of the question that can be answered reliably, in at most two short paragraphs for each language. Use the first person singular in both languages: write the Chinese answer with \"我\" or \"我的\" and the English answer with \"I\" or \"my\" (for example \"我认为…\" / \"I think…\"), as your own direct response. Do not invent personal experiences, facts, numbers, or citations."
         case .statement:
             task = "STATEMENT"
             targetLabel = "LATEST STATEMENT"
-            instruction = "Give a concise bilingual key-point explanation of the latest statement. Do not merely repeat the translation. If a prepared candidate directly explains it, use that candidate under the ANSWER SOURCE POLICY; otherwise explain from the live context and reliable general knowledge."
+            instruction = "Give a concise bilingual key-point explanation of the latest statement. Do not merely repeat the translation. If a prepared candidate directly explains it, use that candidate under the ANSWER SOURCE POLICY; otherwise explain from the live context and reliable general knowledge. Use the first person singular in both languages: write the Chinese answer with \"我\" or \"我的\" and the English answer with \"I\" or \"my\" (for example \"我认为…\" / \"I think…\"), as your own direct response. Do not invent personal experiences, facts, numbers, or citations."
         }
 
         return """

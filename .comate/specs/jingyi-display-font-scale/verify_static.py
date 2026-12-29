@@ -378,6 +378,8 @@ check(
         "DisplayStyle.font(for: .status, scale: scale)",
         "AnswerPresentation.sourceLabel",
         "AnswerPresentation.errorText",
+        "AnswerPresentation.firstPersonChinese",
+        "AnswerPresentation.firstPersonEnglish",
     )),
 )
 check(

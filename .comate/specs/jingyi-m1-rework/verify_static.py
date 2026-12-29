@@ -433,7 +433,18 @@ if start != -1:
     end = builder.find('\n"""', content_start)
     if end != -1:
         swift_prompt = builder[content_start:end]
-check("system prompt still verbatim identical to docs/05 §2", bool(swift_prompt) and swift_prompt == expected_system_prompt)
+check(
+    "system prompt still preserves docs/05 §2 verbatim + appends first-person override",
+    bool(swift_prompt)
+    and swift_prompt.startswith(expected_system_prompt + "\n")
+    and "FIRST-PERSON VOICE" in swift_prompt
+    and "first person singular" in swift_prompt
+    and "我" in swift_prompt
+    and "我的" in swift_prompt
+    and '"I"' in swift_prompt
+    and '"my"' in swift_prompt
+    and "Do NOT invent personal experiences" in swift_prompt,
+)
 
 # ---------------------------------------------------------------- result
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed (Swift test methods discovered: {total_test_methods}, Swift files: {len(swift_files)})")

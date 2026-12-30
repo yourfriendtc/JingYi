@@ -311,8 +311,10 @@ check(
         "XCTAssertEqual(metrics.classification, .good)",
         "XCTAssertEqual(metrics.classification, .tooLoud)",
         "XCTAssertEqual(metrics.classification.title, \"过响（削波）\")",
+        "metrics.classification.suggestion.contains(",
         "InputLevelThresholds.silenceFloorDBFS",
-    )),
+    ))
+    and "metrics.suggestion" not in analyzer_tests,
 )
 
 

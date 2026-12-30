@@ -30,7 +30,7 @@ final class InputLevelCheckTests: XCTestCase {
         XCTAssertFalse(metrics.isClipping)
         XCTAssertEqual(metrics.classification, .tooQuiet)
         XCTAssertEqual(metrics.classification.title, "太小")
-        XCTAssertTrue(metrics.suggestion.contains("靠近麦克风"))
+        XCTAssertTrue(metrics.classification.suggestion.contains("靠近麦克风"))
     }
 
     func testGoodAmplitudeSineIsClassifiedGood() {
@@ -50,8 +50,8 @@ final class InputLevelCheckTests: XCTestCase {
         XCTAssertTrue(metrics.rmsText.hasSuffix(" dBFS"))
         XCTAssertTrue(metrics.peakText.hasSuffix(" dBFS"))
         XCTAssertEqual(metrics.clippingRatioText, "0.00%")
-        XCTAssertTrue(metrics.suggestion.contains("绿色"))
-        XCTAssertTrue(metrics.suggestion.contains("不频繁变红"))
+        XCTAssertTrue(metrics.classification.suggestion.contains("绿色"))
+        XCTAssertTrue(metrics.classification.suggestion.contains("不频繁变红"))
     }
 
     func testFullScaleSamplesAreTooLoudWithClipping() {
@@ -68,9 +68,9 @@ final class InputLevelCheckTests: XCTestCase {
         XCTAssertEqual(metrics.classification, .tooLoud)
         XCTAssertEqual(metrics.classification.title, "过响（削波）")
         XCTAssertEqual(metrics.levelFraction, 1.0, accuracy: 0.0001)
-        XCTAssertTrue(metrics.suggestion.contains("调低麦克风灵敏度"))
-        XCTAssertTrue(metrics.suggestion.contains("1.0×–1.5×"))
-        XCTAssertTrue(metrics.suggestion.contains("2.0×"))
+        XCTAssertTrue(metrics.classification.suggestion.contains("调低麦克风灵敏度"))
+        XCTAssertTrue(metrics.classification.suggestion.contains("1.0×–1.5×"))
+        XCTAssertTrue(metrics.classification.suggestion.contains("2.0×"))
     }
 
     func testTooQuietSineIsClassifiedTooQuiet() {

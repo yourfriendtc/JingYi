@@ -39,6 +39,13 @@
 - 静态发现全仓 **562** 个测试方法（545 + 9 + 8）、**124** 个 Swift 文件（新增 `InputLevelAnalyzer.swift`、`InputLevelCheckView.swift`、`InputLevelCheckTests.swift`）；
 - 未在 Windows 上编译或运行 XCTest；真实构建/测试结果以用户回传的 Codemagic 日志为唯一依据。
 
+### 4.1 首次 Codemagic iPad 模拟器构建失败与修复
+
+- 用户回传日志（2026-12-30，iPad Pro 11-inch (M4) 模拟器）：App target 编译通过，`JingYiTests` 因 `InputLevelCheckTests.swift` 6 处 `metrics.suggestion` 编译失败（`value of type 'InputLevelMetrics' has no member 'suggestion'`），`** TEST FAILED **`，未运行测试；
+- 根因：`suggestion` 定义在 `InputLevelClassification` 上（`metrics.classification.suggestion`），测试误写为 `metrics.suggestion`；
+- 修复：6 处改为 `metrics.classification.suggestion`；静态校验脚本增加 `metrics.classification.suggestion.contains(` 与 `"metrics.suggestion" not in analyzer_tests` 防回归断言；15 个静态脚本复跑全部通过；
+- 修复已提交，需重新推送后重跑 Codemagic `iOS Simulator Build and Test`（iPad 与 iPhone）与 `iOS Unsigned IPA`。
+
 ## 5. 待用户执行的真实验证
 
 1. Codemagic workflow **`iOS Simulator Build and Test`**：需 iPad 与 iPhone 模拟器均输出 `** TEST SUCCEEDED **`；

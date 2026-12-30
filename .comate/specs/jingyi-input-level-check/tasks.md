@@ -46,7 +46,7 @@
     - 8.1: 记录输入电平检查入口位置、按钮文案、检测时长、指标/阈值/状态与建议、隐私（不连接讯飞/LLM、不保存/播放音频）、运行态冲突与切后台释放
     - 8.2: 更新目录树与验证矩阵说明（静态校验 + 待用户 Codemagic 验证）
 
-- [ ] Task 9: 执行静态校验、提交并汇总
+- [x] Task 9: 执行静态校验、提交并汇总
     - 9.1: 运行新增与既有全部静态校验脚本并确认全部通过
     - 9.2: 生成 `.comate/specs/jingyi-input-level-check/summary.md`，给出按钮位置说明与 Codemagic 验证步骤
     - 9.3: 本地提交并尝试 `git push origin main`；记录若网络失败需用户回传 Codemagic `iOS Simulator Build and Test`（iPad 与 iPhone）与 `iOS Unsigned IPA` 日志

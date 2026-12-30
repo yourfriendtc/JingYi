@@ -48,5 +48,6 @@
 
 ## 6. 提交状态
 
-- 本地已完成修改与静态校验，提交记录见 `git log`；
-- `git push origin main` 若因本机网络失败未完成，需在网络恢复后推送或由用户在本地推送，再触发 Codemagic。
+- 功能与测试实现已提交：`40549f0 Add settings input level check with synthetic tests`（含 `InputLevelAnalyzer.swift`、`InputLevelCheckView.swift`、`AppModel.swift`、`SettingsHomeView.swift`、`InputLevelCheckTests.swift`、`AppModelTests.swift`、README 与本 spec 的 doc/tasks/verify_static/summary）；
+- `git push origin main` 尝试失败：`fatal: unable to access 'https://github.com/yourfriendtc/JingYi.git/': Failed to connect to github.com:443 after 21054 ms: Could not connect to server`；此前 `edcc693`、`5c72f7f` 也尚未推送；
+- 请在网络恢复后推送本地 `main`（含 `40549f0`），再触发 Codemagic `iOS Simulator Build and Test` 与 `iOS Unsigned IPA`，并回传日志。

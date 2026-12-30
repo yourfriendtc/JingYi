@@ -298,6 +298,7 @@ check(
         "func testFullScaleSamplesAreTooLoudWithClipping()",
         "func testTooQuietSineIsClassifiedTooQuiet()",
         "func testGainSaturationAfterGainProcessorIsTooLoud()",
+        "accumulator.append(sineSamples(amplitude: 100))",
         "func testAccumulatorDecodesLittleEndianPCM16Chunk()",
         "func testThresholdsAreCentralizedAndConsistent()",
         "func testResetClearsAccumulator()",

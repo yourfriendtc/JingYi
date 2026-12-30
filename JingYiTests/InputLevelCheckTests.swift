@@ -75,7 +75,7 @@ final class InputLevelCheckTests: XCTestCase {
 
     func testTooQuietSineIsClassifiedTooQuiet() {
         var accumulator = InputLevelAccumulator()
-        accumulator.append(sineSamples(amplitude: 30))
+        accumulator.append(sineSamples(amplitude: 100))
         let metrics = accumulator.metrics
 
         XCTAssertLessThan(metrics.rmsDBFS, InputLevelThresholds.quietRmsDBFS)

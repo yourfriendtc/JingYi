@@ -46,6 +46,13 @@
 - 修复：6 处改为 `metrics.classification.suggestion`；静态校验脚本增加 `metrics.classification.suggestion.contains(` 与 `"metrics.suggestion" not in analyzer_tests` 防回归断言；15 个静态脚本复跑全部通过；
 - 修复已提交，需重新推送后重跑 Codemagic `iOS Simulator Build and Test`（iPad 与 iPhone）与 `iOS Unsigned IPA`。
 
+### 4.2 第二次 Codemagic iPad 模拟器运行单测失败与修复
+
+- 用户回传日志（2026-12-30，iPad Pro 11-inch (M4) 模拟器）：App 与测试 target 均编译通过，全部测试执行完成，仅 `InputLevelCheckTests.testTooQuietSineIsClassifiedTooQuiet()` 失败（1 个失败，`** TEST FAILED **`）；
+- 根因：测试用振幅 30 的正弦（RMS ≈ -63.8 dBFS）低于音量条显示下限 -60 dBFS，`levelFraction == 0`，但断言要求 `levelFraction > 0`；分类本身仍是 `.tooQuiet`；
+- 修复：测试振幅改为 100（RMS ≈ -53.3 dBFS，低于安静阈值 -50 dBFS 且高于音量条下限 -60 dBFS），满足「太小」判定且音量条有非零小值；静态校验增加该样本断言；
+- 修复已提交并推送，需重新运行 Codemagic `iOS Simulator Build and Test`（iPad 与 iPhone）与 `iOS Unsigned IPA`。
+
 ## 5. 待用户执行的真实验证
 
 1. Codemagic workflow **`iOS Simulator Build and Test`**：需 iPad 与 iPhone 模拟器均输出 `** TEST SUCCEEDED **`；

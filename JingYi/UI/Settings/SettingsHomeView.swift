@@ -60,6 +60,10 @@ struct SettingsHomeView: View {
                     }
                 }
 
+                Section("输入电平检查") {
+                    InputLevelCheckView(model: model)
+                }
+
                 Section {
                     Button("开始全自动字幕") {
                         Task { await model.enterRuntime() }

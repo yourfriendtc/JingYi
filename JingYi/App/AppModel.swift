@@ -117,6 +117,7 @@ final class AppModel {
     private(set) var residualDecisionMade = false
     private(set) var setupNotice: String?
     private(set) var settingsNotice: String?
+    private(set) var inputLevelCheckState: InputLevelCheckState = .idle
 
     @ObservationIgnored private var savedXunfeiCredentials: XunfeiCredentials?
     @ObservationIgnored private var savedLLMAPIKey: String?
@@ -125,6 +126,11 @@ final class AppModel {
     @ObservationIgnored private var chunkTask: Task<Void, Never>?
     @ObservationIgnored private var audioEventTask: Task<Void, Never>?
     @ObservationIgnored private var activeRuntimeConfig: RuntimeConfigSnapshot?
+    @ObservationIgnored private let inputLevelCheckDuration: TimeInterval
+    @ObservationIgnored private let inputLevelSleep: @Sendable (TimeInterval) async -> Void
+    @ObservationIgnored private var inputLevelAccumulator = InputLevelAccumulator()
+    @ObservationIgnored private var inputLevelChunkTask: Task<Void, Never>?
+    @ObservationIgnored private var inputLevelTimeoutTask: Task<Void, Never>?
 
     init(
         configStore: AppConfigStore? = nil,
@@ -144,7 +150,13 @@ final class AppModel {
         },
         xunfeiTester: XunfeiConnectionTesting? = nil,
         llmTester: LLMConnectionTesting? = nil,
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        inputLevelCheckDuration: TimeInterval = InputLevelThresholds.checkDuration,
+        inputLevelSleep: @escaping @Sendable (TimeInterval) async -> Void = { seconds in
+            guard seconds > 0 else { return }
+            let nanoseconds = UInt64(seconds * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: nanoseconds)
+        }
     ) {
         let resolvedConfigStore = configStore ?? AppConfigStore()
         let resolvedAudio: AudioChunkSource
@@ -174,6 +186,10 @@ final class AppModel {
         )
         self.llmTester = llmTester ?? LLMConnectionTester(clientFactory: llmClientFactory)
         self.now = now
+        self.inputLevelCheckDuration = inputLevelCheckDuration.isFinite
+            ? max(0, inputLevelCheckDuration)
+            : InputLevelThresholds.checkDuration
+        self.inputLevelSleep = inputLevelSleep
         (resolvedAudio as? AudioInputGainControlling)?.setInputGain(resolvedConfigStore.config.audio.inputGain)
     }
 
@@ -181,6 +197,10 @@ final class AppModel {
 
     var audioInputGain: Double {
         configStore.config.audio.inputGain
+    }
+
+    var isInputLevelCheckRunning: Bool {
+        inputLevelCheckState.isRunning
     }
 
     var interviewMode: Bool {
@@ -585,6 +605,97 @@ final class AppModel {
         }
     }
 
+    // MARK: - Input level check (settings only)
+
+    /// 设置页输入电平检查：约 5 秒后自动停止；不连接讯飞、不调用 LLM、不保存或播放音频。
+    func startInputLevelCheck() {
+        guard !inputLevelCheckState.isRunning else { return }
+        inputLevelTimeoutTask?.cancel()
+        inputLevelTimeoutTask = nil
+        inputLevelChunkTask?.cancel()
+        inputLevelChunkTask = nil
+
+        guard mode != .runtime, coordinator == nil else {
+            inputLevelCheckState = .failed("正在运行全自动字幕，请先退出字幕再检测输入电平")
+            return
+        }
+        refreshMicrophoneStatus()
+        guard microphoneStatus == .granted else {
+            inputLevelCheckState = .failed("麦克风权限未授权，请先点击下方「授权麦克风」")
+            return
+        }
+
+        audioCapture.stop()
+        inputLevelAccumulator = InputLevelAccumulator()
+        inputLevelCheckState = .running(inputLevelAccumulator.metrics)
+
+        do {
+            try audioCapture.start()
+        } catch {
+            audioCapture.stop()
+            let message = (error as? LocalizedError)?.errorDescription ?? "麦克风启动失败"
+            inputLevelCheckState = .failed(message)
+            return
+        }
+
+        let stream = audioCapture.chunks
+        inputLevelChunkTask = Task { @MainActor [weak self] in
+            for await chunk in stream {
+                if Task.isCancelled { break }
+                self?.appendInputLevelChunk(chunk)
+            }
+        }
+        let duration = inputLevelCheckDuration
+        let sleep = inputLevelSleep
+        inputLevelTimeoutTask = Task { @MainActor [weak self] in
+            await sleep(duration)
+            if Task.isCancelled { return }
+            self?.finishInputLevelCheck()
+        }
+    }
+
+    func stopInputLevelCheck() {
+        guard inputLevelCheckState.isRunning else { return }
+        inputLevelTimeoutTask?.cancel()
+        inputLevelTimeoutTask = nil
+        inputLevelChunkTask?.cancel()
+        inputLevelChunkTask = nil
+        audioCapture.stop()
+        let metrics = inputLevelAccumulator.metrics
+        inputLevelCheckState = metrics.sampleCount > 0 ? .finished(metrics) : .idle
+    }
+
+    private func appendInputLevelChunk(_ chunk: AudioChunk) {
+        guard inputLevelCheckState.isRunning else { return }
+        inputLevelAccumulator.append(pcm16LEData: chunk.pcm16kLE)
+        inputLevelCheckState = .running(inputLevelAccumulator.metrics)
+    }
+
+    private func finishInputLevelCheck() {
+        guard inputLevelCheckState.isRunning else { return }
+        inputLevelTimeoutTask = nil
+        inputLevelChunkTask?.cancel()
+        inputLevelChunkTask = nil
+        audioCapture.stop()
+        let metrics = inputLevelAccumulator.metrics
+        inputLevelCheckState = metrics.sampleCount > 0
+            ? .finished(metrics)
+            : .failed("未采集到音频，请检查麦克风后重试")
+    }
+
+    private func cancelInputLevelCheck(resetState: Bool) {
+        inputLevelTimeoutTask?.cancel()
+        inputLevelTimeoutTask = nil
+        inputLevelChunkTask?.cancel()
+        inputLevelChunkTask = nil
+        if inputLevelCheckState.isRunning {
+            audioCapture.stop()
+        }
+        if resetState {
+            inputLevelCheckState = .idle
+        }
+    }
+
     func requestMicrophonePermission() async {
         let granted = await microphonePermission.request()
         microphoneStatus = granted ? .granted : .denied
@@ -741,6 +852,9 @@ final class AppModel {
                 await suspendRuntimeForBackground()
             } else {
                 idleTimer.setIdleTimerDisabled(false)
+                if inputLevelCheckState.isRunning {
+                    cancelInputLevelCheck(resetState: true)
+                }
             }
         }
     }
@@ -807,6 +921,7 @@ final class AppModel {
     }
 
     private func stopRuntimeComponents() async {
+        cancelInputLevelCheck(resetState: true)
         chunkTask?.cancel()
         chunkTask = nil
         audioEventTask?.cancel()

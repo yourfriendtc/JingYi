@@ -80,6 +80,12 @@
   - 字号统一：实时英文字幕与英文回答 24pt、实时中文字幕与中文回答 22pt、标签最低 15pt，全部乘 `display.fontScale`；颜色/来源标签不变；回答来源标签移除 `lineLimit(1)`，正文/标签换行不截断，最大字号（1.60：38.4/35.2/24）下依靠滚动避免裁切；
   - 长答案自动滚屏：`RuntimeTextSimilarity.echoProgress` 对英文 ASR 与当前最终答案英文做规范化词级 LCS 匹配，返回匹配词/位置/进度（`isEcho` 委托，原有回声过滤不变：回声句不显示字幕、不生成 AnswerJob、不调用 LLM）；`AnswerSegmenter` 按中英文句末/换行切分可定位片段；`AIAnswerColumn` 用 `GeometryReader` 测量内容/视口高度，仅当内容溢出且当前答案回声进度命中时用 `ScrollViewReader` 平滑滚动到当前英文句子；内容放得下绝不滚动；新答案回到顶部并清空旧进度；手动拖动后同一答案不被自动拉回；只显示 completed 最终答案、无流式闪屏不变；
   - 测试：更新 `AnswerPromptBuilderTests`/`AnswerPresentationTests`/`DisplaySettingsTests`/`RuntimeTextGuardTests`/`AnswerPipelineTests`/`AutoSessionCoordinatorTests`/`LLMClientTests`，新增 `AnswerReadingLayoutTests`；全仓 **545** 个测试方法、121 个 Swift 文件；全部静态校验脚本通过（新增 `jingyi-spoken-answer-autoscroll`）；**Codemagic `iOS Simulator Build and Test`（iPad + iPhone）与 `iOS Unsigned IPA` 新构建待验证**。
+- **设置页输入电平检查（2026-12-30，静态校验通过；Codemagic 新构建待验证）**：
+  - 入口位置：设置首页（`SettingsHomeView`）「麦克风」区块（麦克风灵敏度滑块与说明）正下方的 **「输入电平检查」Section 第一行按钮「开始检测输入电平」**；检测中同一按钮变为「停止检测」。
+  - 行为：点击后复用已有麦克风权限与 `AudioCaptureService`（使用当前 `inputGain`，统计实际送讯飞的增益后 16 kHz PCM16），约 5 秒自动停止；不连接讯飞、不调用 LLM、不保存或播放音频；运行态（全自动字幕）中拒绝启动，进入运行态/切后台/清除密钥/退出程序前停止并释放麦克风，不残留采集；
+  - 纯逻辑 `JingYi/Audio/InputLevelAnalyzer.swift`（仅 Foundation）：集中阈值 `InputLevelThresholds`（5 秒、安静阈值 -50 dBFS、过响 RMS -3 dBFS、削波比例 0.1%、峰值预警 0.98、音量条下限 -60 dBFS、静音 -120 dBFS）、`InputLevelAccumulator` 只保留累计统计量（RMS dBFS、峰值、削波比例、音量条 0–100%）、`InputLevelClassification` 判定「太小 / 合适 / 过响（削波）」与建议（正常说话音量条在绿色且不频繁变红即可；线路输入一般 1.0×–1.5×，手机麦克风约 2.0×），`InputLevelCheckState`（idle/running/finished/failed）；
+  - 设置页 `InputLevelCheckView`：按钮/进度提示、绿/红音量条、RMS dBFS、峰值、削波比例、状态与建议、无权限/启动失败/未采集到音频提示；按钮、进度、音量条、指标、状态、建议与错误文案均带无障碍标签；
+  - 测试：新增 `InputLevelCheckTests`（9 个：合成正弦/静音/满幅/增益饱和、PCM16 小端解码、阈值与文案、reset/状态）与 `AppModelTests` 输入电平检查行为测试（8 个：无权限不启动/启动失败释放/自动与手动停止/无样本失败/运行态冲突与进入运行态前取消/切后台释放/检测中调整灵敏度不重启/不创建讯飞引擎且不调用 LLM）；全仓 **562** 个测试方法、124 个 Swift 文件；新增静态校验 `.comate/specs/jingyi-input-level-check/verify_static.py`（19 项）且全部 15 个静态校验脚本通过；**Codemagic `iOS Simulator Build and Test`（iPad + iPhone）与 `iOS Unsigned IPA` 新构建待验证**。
 - **面试模式 / 持久化向量缓存 / 并行检索 / 答案缓存 / 运行统计（2026-12-29，静态校验通过；Codemagic 新构建待验证）**：
   - **面试模式**：`AppConfig.interviewMode` 默认 false 持久化到 `config.json`，设置首页「面试模式」Section（位于「状态摘要」与「麦克风」之间）提供可见 Toggle 与说明；开启后 `ParagraphAggregator` 不为陈述创建 AnswerJob（字幕照常显示、历史仍作上下文），`AnswerPipeline` 收到新的最终 QUESTION 时抢占当前 streaming/queued 旧回答（旧答案标 cancelled 且不显示、上一条 completed 最终答案保持到新答案完成、generation/jobID 守卫防止旧 delta 污染）；ASR partial 不触发抢占；关闭保持课堂模式；`AutoSessionCoordinator` 暴露 interviewMode 并纳入 runtime config 快照；
   - **持久化语义向量缓存**：`KnowledgeStore` 持久化 `knowledgeVersion`（导入/覆盖/快速添加/启用禁用/删除/清空均递增），`EmbeddingCache.swift` 定义 `CachedEmbedding`/`EmbeddingCacheFile`（`semantic-index-v1`、FNV-1a textHash）；`embeddings-cache.json` 与 `documents.json` 同目录原子写入；启动时校验算法/embedder/knowledgeVersion 后直接复用向量，不逐 chunk 重建；内容变化或缓存失效时重建；NLEmbedding 不可用仍走 BM25；
@@ -112,6 +118,7 @@
 | 讯飞 V2 真实短英文测试 + 脱敏 fixture（`XunfeiV2RedactedFixtures.swift`） | **真实 live smoke 已通过（2026-12-28 10:58:27 UTC）；脱敏 fixture 待保存** | Codemagic 变量组 `xunfei_live`（`XUNFEI_V2_APP_ID`/`XUNFEI_V2_API_KEY`/`XUNFEI_V2_API_SECRET`）已配置；workflow 自动生成短英文 PCM 并仅跑 `XunfeiV2LiveSmokeTests`；本次为 1 条短英文、1 条 trans，后续人工脱敏保存 fixture（不含 sid/密钥/完整请求串/个人音频） |
 | 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机运行）** | 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过；未在真机/模拟器实际运行音频采集 |
 | 临时字幕舞台与双栏回答列（Mock 演示布局/回答列展示最新一条 completed/长答案按朗读进度自动滚屏且手动滚动保护/演示模式标识/来源标签/字号缩放） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`MockLLMClient`/`AutoSessionCoordinator` 单元测试与静态校验通过；未在模拟器做人工视觉验收 |
+| 设置页输入电平检查（纯逻辑阈值/音量条/RMS·峰值·削波/无权限与启动失败/运行态冲突/切后台释放/无障碍） | **静态校验通过；Codemagic 新构建与真机/模拟器人工验收待验证** | `InputLevelAnalyzer`/`InputLevelCheckView`/`AppModel` 启停与生命周期、`InputLevelCheckTests`/`AppModelTests` 覆盖；不连接讯飞/LLM、不保存或播放音频；按钮位于「麦克风灵敏度」下方「输入电平检查」Section 第一行 |
 | DeepSeek 流式 Chat Completions（真实接口 / 测试连接；默认模型 `deepseek-flash`，可选 `deepseek-v4-pro`，Base URL `https://api.deepseek.com`；DeepSeek 模型关闭 thinking） | **待验证（需 Mac + API Key）** | M3 已实现 `OpenAICompatibleLLMClient`（真实 SSE 解析，URLProtocol 桩测试）并按 2026-12-27 官方文档更新默认模型；M3 修正仅对 `deepseek-flash`/`deepseek-v4-pro` 发送 `thinking: {"type":"disabled"}`（请求体单测覆盖）；未接真实 Key 与真实接口；真实 thinking disabled 行为待真实请求确认；M4 已接入本地备课检索与来源校验，真实端到端待验证 |
 | 知识库与检索（`KnowledgeStore` 持久化/导入/快速添加/启停/删除/清空、BM25 + `NLEmbedding` 语义 + RRF、6000 预算、测试检索 UI） | **离线实现完成，静态校验通过，已随 `56f3ea0` 构建 `TEST SUCCEEDED`；人工视觉验收与 `NLEmbedding` 实际召回待验证** | sample 查询命中 `bio-q12`、half-covered 命中 `half-q1` 由单元测试覆盖；真实设备上 `NLEmbedding` 可用性与召回质量未验证 |
 | 真机验收（docs/06 §3.1–3.6） | **待验证（需 iPad 真机 + 真实密钥）** | M6 逐项记录 |
@@ -134,6 +141,7 @@
 │  ├─ Config/                                 # KeychainStore.swift（Security 四凭证）；AppConfig.swift（config.json 原子持久化）
 │  ├─ Audio/
 │  │  ├─ AudioChunk.swift                     # AudioChunk + PCM16Chunker（40ms/1280 字节）
+│  │  ├─ InputLevelAnalyzer.swift             # 输入电平纯逻辑：集中阈值/累计 RMS·峰值·削波/分类建议/状态
 │  │  ├─ MicrophonePermission.swift           # AVAudioApplication 权限包装
 │  │  └─ AudioCaptureService.swift            # 只输入采集 + AVAudioConverter 16k PCM16 + 中断/路由/挂起
 │  ├─ Domain/
@@ -185,7 +193,8 @@
 │  │  │  └─ DisplaySettingsStore.swift        # display.fontScale 持久化（UserDefaults）+ @Observable
 │  │  ├─ Settings/
 │  │  │  ├─ CredentialFormSections.swift      # 讯飞/LLM 表单 + 测试连接 + 自动回答规则编辑
-│  │  │  ├─ SettingsHomeView.swift            # 设置首页：状态摘要/开始全自动字幕/子页/清除全部密钥
+│  │  │  ├─ SettingsHomeView.swift            # 设置首页：状态摘要/面试模式/麦克风灵敏度/输入电平检查/开始全自动字幕/子页/清除全部密钥
+│  │  │  ├─ InputLevelCheckView.swift         # 输入电平检查：开始/停止、音量条、RMS/峰值/削波、状态建议、无障碍
 │  │  │  ├─ XunfeiSettingsView.swift          # 讯飞凭证设置 + 保存
 │  │  │  ├─ LLMSettingsView.swift             # AI 回答设置 + 预设 + 保存
 │  │  │  ├─ AutoAnswerRulesView.swift         # 自动回答规则（2.2s/25s/900/恢复默认）
@@ -217,6 +226,7 @@
 │  ├─ KnowledgeIDTests.swift
 │  ├─ AnswerPromptBuilderTests.swift
 │  ├─ AudioCaptureTests.swift                 # PCM16Chunker/配置/错误（不启动真实音频）
+│  ├─ InputLevelCheckTests.swift              # 输入电平纯逻辑：静音/正弦/满幅/增益饱和/小端解码/阈值/reset
 │  ├─ MockTranslationEngineTests.swift
 │  ├─ XunfeiWireModelsTests.swift
 │  ├─ DisplaySettingsTests.swift              # 字号 clamp/持久化 round-trip/旧配置默认/基准×scale（14）
@@ -239,7 +249,7 @@
 │  ├─ KeychainStoreTests.swift                # 四个 account/round-trip/错误/deleteAll/残留/无密钥泄漏（8）
 │  ├─ AppConfigStoreTests.swift               # 默认/round-trip/缺字段/损坏/policy/写失败（7）
 │  ├─ ConnectionTestingTests.swift            # LLM 最小请求/讯飞握手+中英 caption/超时/权限/清理/脱敏（12）
-│  ├─ AppModelTests.swift                     # bootstrap/R8/向导门槛/runtime/生命周期/音频/设置/清除/重置（20）
+│  ├─ AppModelTests.swift                     # bootstrap/R8/向导门槛/runtime/生命周期/音频/设置/清除/重置/输入电平检查
 │  ├─ Helpers/ManualSessionScheduler.swift    # 可控时钟（测试不真实 sleep）
 │  ├─ Helpers/LLMTestDoubles.swift            # FakeLLMClient / AsyncGate / waitUntilCondition
 │  ├─ Helpers/KnowledgeTestDoubles.swift      # FakeSemanticEmbedder / makeTestChunk
@@ -262,7 +272,8 @@
 │  ├─ jingyi-m3-offline-pipeline/             # M3 离线 doc / tasks / summary / verify
 │  ├─ jingyi-provider-defaults-update/        # 服务商默认配置更新（deepseek-flash / 讯飞 V2.0 备注）doc / tasks / summary
 │  ├─ jingyi-m4-offline-retrieval/            # M3 thinking disabled 修正 + M4 离线检索 doc / tasks / summary / verify
-│  └─ jingyi-xunfei-v2-adapter/               # 讯飞同声传译 V2.0 独立适配器 doc / tasks / summary / verify
+│  ├─ jingyi-xunfei-v2-adapter/               # 讯飞同声传译 V2.0 独立适配器 doc / tasks / summary / verify
+│  └─ jingyi-input-level-check/               # 设置页输入电平检查 doc / tasks / summary / verify
 ├─ .github/workflows/ios-test.yml             # iOS Build & Test（按用户要求未修改/未重复触发）
 ├─ JingYi-iPad-Framework-v1.2/                # 当前唯一有效规格（未修改）
 ├─ JingYi-iPad-Framework-v1.1/                # 旧版规格，已废弃，不再采用
@@ -378,6 +389,7 @@ python .comate/specs/jingyi-display-font-scale/verify_static.py # 显示设置/�
 python .comate/specs/jingyi-m3-offline-pipeline/verify_static.py # M3 离线阶段：34 项（队列/管线/LLMClient+thinking/Mock/协调器/双栏回答列/演示链）
 python .comate/specs/jingyi-m4-offline-retrieval/verify_static.py # M4 离线阶段：33 项（知识库存储/分词/BM25/语义/RRF/预算/来源校验/知识库 UI）
 python .comate/specs/jingyi-xunfei-v2-adapter/verify_static.py # 讯飞 V2 适配器：24 项（独立鉴权/协议模型/引擎/假 socket/脱敏/诊断/审计）
+python .comate/specs/jingyi-input-level-check/verify_static.py # 设置页输入电平检查：阈值/累计器/UI/无障碍/AppModel 启停与生命周期/审计
 ```
 
 M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注释/字符串/括号结构扫描、仅允许系统框架 import、无声审计（仅允许 AVFoundation 采集符号与 `LLMClient.swift`/`XunfeiV2TranslationEngine.swift` 的 `URLSession`，WebSocket 仅 V2 engine，禁止播放/TTS/输出节点/录音文件/Speech/旧 V1 引擎/密钥）、无密钥样式字面量、`AnswerPromptBuilder.systemPrompt` 与 docs/05 §2 **逐字比对**、user 模板/指令比对、关键测试方法存在性。M2 校验额外包含：PCM16Chunker/16k 常量、`.playAndRecord` 且无默认扬声器选项、`installTap`+`AVAudioConverter`、中断/路由/挂起恢复、`MockTranslationEngine` 严格 `#if DEBUG`、协调器无交互控件与「演示模式」、`RootView` 仅 DEBUG 显示 Mock 演示、Wire 配置集中且标「待验证」、`tts_results` 不在响应 CodingKeys 中。显示设置校验额外包含：`0.80–1.60`/步进 `0.05`/默认 `1.0`/标签 `≥15pt`、四档快捷档位、`display.fontScale` 读取缺省/非有限/越界 clamp、设置页 Slider/百分比/恢复标准/四类预览、舞台/回答列无任何字号控件且无硬编码 `size: 30/32/26/25`、字号变化自动滚底、DEBUG `-showDisplaySettings` 入口。M3 校验额外包含：`AnswerJobQueue`（question 优先/statement 最多 2/FIFO）、`AnswerPipeline`（单 worker/重试一次同 id 清空正文/401 暂停/取消保留正文/不触碰 captions）、`LLMClient`（配置/请求构造/thinking disabled/错误映射/SSE 解码/错误体上限）、`MockLLMClient` 严格 `#if DEBUG` 且覆盖三种标签、`AutoSessionCoordinator`（字幕路径同步无 await/聚合器接入/后台取消恢复）、`LiveCaptionColumn`/`AIAnswerColumn` 共享字号与无控件、`RootView` Mock 演示链、`URLProtocol` 桩测试。M4 校验额外包含：`KnowledgeStore`（`documents.json` 原子持久化/导入/重复覆盖/快速添加校验/启停/删除/清空/事务化）、`KnowledgeTokenizer`（NLTokenizer/停用词/复数/CJK bigram）、`BM25Index`（字段权重/k1/b/idf/top 12/稳定排序）、`SemanticIndex`（NLEmbedding 可用性与不可用回退/cosine/0.15 阈值）、`PreparedRetriever`（RRF/top 8/1500+6000 预算/promptID/稳定可复现）、`KnowledgeHit.renderedText` 与 builder 接入、pipeline 检索与来源校验、知识库三个设置视图、`RootView` `-showKnowledgeBase` 与演示候选注入、运行态仍无控件。讯飞 V2 校验额外包含：独立 endpoint/查询参数/过滤空值/ASCII 排序/严格编码/HMAC-SHA1(`Insecure.SHA1`)/Base64/`utc +0000`/dummy 向量、官方握手 `data.action=started`+`data.extra_func.trans.code`/异常 `data.action=end`、嵌套 `data.cn.st.rt`/`data.ls`、`asr`/`trans`/`tts` 忽略且不读 audio、`seg_id`/`segId` → `seg-<id>`、`type 0/1`、`end+dst` 空忽略、40ms 二进制 PCM/5s 协议级 ping/`{"end":true}`、重连新签名、错误脱敏、握手/socket 诊断、凭证 trim、V1 文件保持原样、gated live smoke 与 raw TLS Upgrade 探测。**静态校验不等同于 Xcode 编译或 XCTest 运行。**

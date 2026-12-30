@@ -26,7 +26,8 @@ private final class AppModelHarness {
         saveLLM: Bool,
         micStatus: MicrophonePermissionStatus = .granted,
         config: AppConfig? = nil,
-        corruptConfig: Bool = false
+        corruptConfig: Bool = false,
+        inputLevelCheckDuration: TimeInterval = InputLevelThresholds.checkDuration
     ) {
         let fileManager = FileManager.default
         let dir = fileManager.temporaryDirectory
@@ -91,7 +92,8 @@ private final class AppModelHarness {
             engineFactory: engineFactoryLocal.make,
             llmClientFactory: llmFactoryLocal.make,
             xunfeiTester: xunfeiTesterLocal,
-            llmTester: llmTesterLocal
+            llmTester: llmTesterLocal,
+            inputLevelCheckDuration: inputLevelCheckDuration
         )
 
         self.model = modelLocal
@@ -135,6 +137,22 @@ private final class AppModelHarness {
 final class AppModelTests: XCTestCase {
     private func waitForRuntime(_ model: AppModel) async {
         await waitUntilCondition { model.mode == .runtime && model.coordinator != nil }
+    }
+
+    private func makeLevelSineChunk(
+        amplitude: Double,
+        sequence: UInt64,
+        sampleCount: Int = AudioChunk.samplesPerChunk
+    ) -> AudioChunk {
+        let samples: [Int16] = (0..<sampleCount).map { index in
+            let phase = 2 * Double.pi * 440 * Double(index) / Double(AudioChunk.sampleRate)
+            return Int16((amplitude * sin(phase)).rounded())
+        }
+        return AudioChunk(
+            sequence: sequence,
+            pcm16kLE: PCM16Chunker.pcm16LEData(from: samples),
+            capturedAt: Date(timeIntervalSince1970: 1_700_000_000)
+        )
     }
 
     // MARK: - Bootstrap
@@ -661,5 +679,196 @@ final class AppModelTests: XCTestCase {
         await waitForRuntime(h.model)
         XCTAssertEqual(h.model.coordinator?.interviewMode, true)
         XCTAssertFalse(h.model.coordinator === firstCoordinator)
+    }
+
+    // MARK: - Input level check
+
+    func testInputLevelCheckRequiresPermissionAndDoesNotStartAudio() {
+        let h = AppModelHarness(
+            setupCompleted: false,
+            saveXunfei: false,
+            saveLLM: false,
+            micStatus: .denied
+        )
+        defer { h.cleanup() }
+
+        h.model.startInputLevelCheck()
+
+        XCTAssertEqual(h.model.inputLevelCheckState, .failed("麦克风权限未授权，请先点击下方「授权麦克风」"))
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.startCount, 0)
+        XCTAssertEqual(h.permission.requestCount, 0)
+    }
+
+    func testInputLevelCheckStartFailureReleasesMicrophone() {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+        h.audio.startError = AudioCaptureError.engineStartFailed
+
+        h.model.startInputLevelCheck()
+
+        XCTAssertEqual(h.model.inputLevelCheckState, .failed("音频引擎启动失败"))
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.startCount, 1)
+        XCTAssertGreaterThanOrEqual(h.audio.stopCount, 1)
+    }
+
+    func testInputLevelCheckCollectsPostGainChunksAndStopsAfterDuration() async {
+        let h = AppModelHarness(
+            setupCompleted: false,
+            saveXunfei: false,
+            saveLLM: false,
+            inputLevelCheckDuration: 0.2
+        )
+        defer { h.cleanup() }
+
+        h.model.startInputLevelCheck()
+        XCTAssertTrue(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.startCount, 1)
+
+        h.audio.emit(chunk: makeLevelSineChunk(amplitude: 16_384, sequence: 0))
+        await waitUntilCondition { h.model.inputLevelCheckState.metrics?.sampleCount == AudioChunk.samplesPerChunk }
+        XCTAssertTrue(h.model.isInputLevelCheckRunning)
+
+        await waitUntilCondition(timeout: 3.0) {
+            if case .finished = h.model.inputLevelCheckState { return true }
+            return false
+        }
+
+        guard case .finished(let metrics) = h.model.inputLevelCheckState else {
+            XCTFail("expected finished state")
+            return
+        }
+        XCTAssertEqual(metrics.sampleCount, AudioChunk.samplesPerChunk)
+        XCTAssertEqual(metrics.classification, .good)
+        XCTAssertFalse(metrics.isClipping)
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
+        XCTAssertGreaterThanOrEqual(h.audio.stopCount, 2)
+        XCTAssertTrue(h.engineFactory.engines.isEmpty)
+        XCTAssertTrue(h.llmClient.requests.isEmpty)
+    }
+
+    func testStopInputLevelCheckManuallyReleasesMicrophoneAndKeepsResult() async {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+
+        h.model.startInputLevelCheck()
+        h.audio.emit(chunk: makeLevelSineChunk(amplitude: 16_384, sequence: 0))
+        await waitUntilCondition { h.model.inputLevelCheckState.metrics?.sampleCount == AudioChunk.samplesPerChunk }
+
+        let stopsBeforeStop = h.audio.stopCount
+        h.model.stopInputLevelCheck()
+
+        guard case .finished(let metrics) = h.model.inputLevelCheckState else {
+            XCTFail("expected finished state after manual stop")
+            return
+        }
+        XCTAssertEqual(metrics.sampleCount, AudioChunk.samplesPerChunk)
+        XCTAssertEqual(metrics.classification, .good)
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.stopCount, stopsBeforeStop + 1)
+
+        h.model.stopInputLevelCheck()
+        XCTAssertEqual(h.audio.stopCount, stopsBeforeStop + 1)
+    }
+
+    func testInputLevelCheckFailsWhenNoAudioChunksArrive() async {
+        let h = AppModelHarness(
+            setupCompleted: false,
+            saveXunfei: false,
+            saveLLM: false,
+            inputLevelCheckDuration: 0.05
+        )
+        defer { h.cleanup() }
+
+        h.model.startInputLevelCheck()
+        await waitUntilCondition(timeout: 3.0) {
+            if case .failed = h.model.inputLevelCheckState { return true }
+            return false
+        }
+
+        XCTAssertEqual(h.model.inputLevelCheckState, .failed("未采集到音频，请检查麦克风后重试"))
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
+        XCTAssertGreaterThanOrEqual(h.audio.stopCount, 2)
+    }
+
+    func testInputLevelCheckRefusedInRuntimeAndStoppedBeforeEnteringRuntime() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        let startsInRuntime = h.audio.startCount
+
+        h.model.startInputLevelCheck()
+        XCTAssertEqual(h.model.inputLevelCheckState, .failed("正在运行全自动字幕，请先退出字幕再检测输入电平"))
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.startCount, startsInRuntime)
+
+        await h.model.showSettingsFromRuntime()
+        XCTAssertEqual(h.model.mode, .settings)
+        let startsInSettings = h.audio.startCount
+        let stopsInSettings = h.audio.stopCount
+
+        h.model.startInputLevelCheck()
+        XCTAssertTrue(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.startCount, startsInSettings + 1)
+
+        await h.model.enterRuntime()
+        await waitForRuntime(h.model)
+
+        XCTAssertEqual(h.model.mode, .runtime)
+        XCTAssertEqual(h.model.inputLevelCheckState, .idle)
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.startCount, startsInSettings + 2)
+        XCTAssertGreaterThanOrEqual(h.audio.stopCount, stopsInSettings + 1)
+        XCTAssertEqual(h.engineFactory.engines.count, 2)
+
+        let runtimeEngine = h.engineFactory.engines[1]
+        h.audio.emit(chunk: makeLevelSineChunk(amplitude: 16_384, sequence: 9))
+        await waitUntilCondition { runtimeEngine.pushCount >= 1 }
+        XCTAssertEqual(runtimeEngine.pushedChunks.first?.sequence, 9)
+        XCTAssertEqual(h.model.inputLevelCheckState, .idle)
+    }
+
+    func testBackgroundStopsInputLevelCheckAndReleasesMicrophone() async {
+        let h = AppModelHarness(setupCompleted: true, saveXunfei: true, saveLLM: true)
+        defer { h.cleanup() }
+        await h.model.bootstrap()
+        await waitForRuntime(h.model)
+        await h.model.showSettingsFromRuntime()
+        XCTAssertEqual(h.model.mode, .settings)
+
+        h.model.startInputLevelCheck()
+        XCTAssertTrue(h.model.isInputLevelCheckRunning)
+        let stopsBeforeBackground = h.audio.stopCount
+
+        await h.model.handleScenePhase(.background)
+
+        XCTAssertEqual(h.model.inputLevelCheckState, .idle)
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.stopCount, stopsBeforeBackground + 1)
+        XCTAssertEqual(h.audio.suspendCount, 0)
+        XCTAssertEqual(h.idleTimer.current, false)
+    }
+
+    func testInputGainChangeDuringCheckUpdatesAudioServiceWithoutRestart() {
+        let h = AppModelHarness(setupCompleted: false, saveXunfei: false, saveLLM: false)
+        defer { h.cleanup() }
+
+        h.model.startInputLevelCheck()
+        XCTAssertTrue(h.model.isInputLevelCheckRunning)
+        let startsBeforeGainChange = h.audio.startCount
+
+        h.model.startInputLevelCheck()
+        XCTAssertEqual(h.audio.startCount, startsBeforeGainChange)
+
+        h.model.setAudioInputGain(1.3)
+        XCTAssertEqual(h.model.audioInputGain, 1.3, accuracy: 0.0001)
+        XCTAssertEqual(h.audio.appliedInputGains.last ?? 0, 1.3, accuracy: 0.0001)
+        XCTAssertTrue(h.model.isInputLevelCheckRunning)
+        XCTAssertEqual(h.audio.startCount, startsBeforeGainChange)
+
+        h.model.stopInputLevelCheck()
+        XCTAssertFalse(h.model.isInputLevelCheckRunning)
     }
 }

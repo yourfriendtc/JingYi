@@ -26,7 +26,7 @@
   - 结果：**254 个测试全部通过（254/254），日志 `TEST SUCCEEDED`**；因此 **M0、M1 与 M2 离线阶段均已完成真实编译与全量单测**。
   - 此前排障记录：`df37309` 曾 `BUILD FAILED` 于 `MockTranslationEngine.swift` → `5335a07` 修复后构建通过、XCTest 实跑 252 个中 3 个失败（`SSEDecoder` CRLF 字素簇、`testSingleDeltaAndDone` 缺终止空行、`XunfeiResultAssembler` 收到 `ls` 立刻关闭句 key 丢弃同帧译文 final）→ `0f8c40e` 修复并补充 2 个测试（254）。
 - **字幕文字大小（显示设置）已实现并通过 Codemagic 真实构建与全量单测（待人工视觉验收）**：
-  - 共享样式 `DisplayStyle`：英文原文 30pt / 中文翻译 28pt / English answer 25pt / 中文回答 23pt（中文字号均比对应英文小 2 号）；标签/状态基准 15pt 且 `max(15, 15 × scale)` 永不低于 15pt；暖纸白/墨绿与旧字幕透明度集中管理；M3 `AIAnswerColumn` 复用同一 scale；
+  - 共享样式 `DisplayStyle`：英文原文 24pt / 中文翻译 22pt / English answer 24pt / 中文回答 22pt（当前统一字号，中文字号均比对应英文小 2 号）；标签/状态基准 15pt 且 `max(15, 15 × scale)` 永不低于 15pt；暖纸白/墨绿与旧字幕透明度集中管理；`AIAnswerColumn` 复用同一 scale；
   - 持久化 `DisplaySettingsStore`：`UserDefaults` key `display.fontScale`（默认 1.0，范围 0.80–1.60，步进 0.05）；旧配置缺字段/非数字默认 1.0，读取 clamp，写入先 clamp 再持久化；`@Observable` 修改立即影响舞台；
   - 设置页 `DisplaySettingsView`「显示设置」：百分比显示、Slider、快捷键位 紧凑 0.85 / 标准 1.0 / 大 1.25 / 特大 1.5、恢复标准字号、四类文字实时预览；**运行态舞台不出现任何字号控件**；DEBUG 可用启动参数 `-showDisplaySettings` 进入（M5 再接入设置首页/隐藏手势）；
   - `SubtitleStageView` 接入共享 scale：放大后自动换行不截断、字号变化时继续自动滚到底部；
@@ -38,7 +38,7 @@
   - `LLMClient`（OpenAI 兼容真实 SSE）：`LLMConfiguration`（默认 `https://api.deepseek.com` / `deepseek-flash`（可选 `deepseek-v4-pro`，按 DeepSeek 2026-12-27 官方文档）/ temperature 0.2 / max_tokens 800 / 仅 https，`redactedDescription` 不含 apiKey）、`LLMRequestBuilder`（POST `/chat/completions`、Bearer/Content-Type/Accept、请求超时 60s、资源超时 600s；**M3 修正：仅 `deepseek-flash` / `deepseek-v4-pro` 请求体顶层发送 `"thinking": {"type":"disabled"}`，其他 OpenAI 兼容模型不发送该字段**）、`OpenAICompatibleLLMClient`（`URLSession.bytes(for:)` 逐字节按 CR/LF/CRLF 切行并**保留空行**喂 `SSEDecoder`（不依赖会吞空行的 `AsyncLineSequence`）；`[DONE]`/无 `[DONE]` EOF/非流式 JSON 回退/SSE 错误帧；非 2xx 读取 ≤64KB 错误体后只映射简短中文提示，不暴露服务端原文/密钥）；
   - `MockLLMClient`（整文件 `#if DEBUG`）：按 prompt TASK + 目标英文（`targetEnglish(in:)`，只看 `ENGLISH TRANSCRIPT:` 下一行，避免候选资料关键词误触发）+ 候选回放 prepared / mixed / general 三种标签输出，分块（默认 5 字符）流式，记录请求供测试断言；
   - `AutoSessionCoordinator`（`@MainActor @Observable`，取代 `SubtitleStageModel`）：接入 `ParagraphAggregator`（问句立即、陈述 2.2s 聚合、25s/900 字符强制成段）；字幕事件处理（upsert、final 不可变、`ingest`、`onProposal` → `pipeline.enqueue`）全部同步、不 `await` AI；`suspendForBackground()`（聚合器 `suspend` + pipeline 取消 + `engine.finish()`）与 `resumeIfNeeded()`（自动重连、不重放）；
-  - UI：`LiveCaptionColumn`（最近 3 条字幕、英文在上中文在下、旧句 0.6 透明度、自动换行不截断、自动滚底）；`AIAnswerColumn`（只展示最新一条 `.completed` 最终回答或 `.failed` 简短错误行；不展示 queued/streaming/cancelled/重试过程/“正在生成”占位，不做动画；新回答生成期间继续显示上一条最终答案，完成后一次性替换；顶部固定不自动滚动，过长允许手动滑动；来源标签 `备课资料` / `备课资料 + AI 补充` / `AI 综合回答`、prepared/mixed 可附 ` · 标题`、无协议标签、`DisplayStyle` × `fontScale` 的 23/25/15pt 字号、自动换行不截断）；`SubtitleStageView` 横竖屏均为字幕区 45% / 回答区 55% 双栏，无输入/导航/状态栏/工具栏（2026-12-28 用户确认后右上角增加低对比度「退出字幕」确认入口，确认遮罩含「退出程序」；四指长按全屏为备用入口）；`RootView` DEBUG 演示改为 `AutoSessionCoordinator(engine: MockTranslationEngine, llmClient: MockLLMClient, isDemo: true)`，保留 `-showDisplaySettings` 与 Release 占位；
+  - UI：`LiveCaptionColumn`（最近 3 条字幕、英文在上中文在下、旧句 0.6 透明度、自动换行不截断、自动滚底）；`AIAnswerColumn`（只展示最新一条 `.completed` 最终回答或 `.failed` 简短错误行；不展示 queued/streaming/cancelled/重试过程/“正在生成”占位，不做流式动画；新回答生成期间继续显示上一条最终答案，完成后一次性替换；新答案出现回到顶部；正文按句子片段布局，仅当内容溢出且朗读回声命中时按词级进度自动平滑滚屏，内容放得下绝不滚动，用户手动滚动后不被无故拉回；来源标签 `备课资料` / `备课资料 + AI 补充` / `AI 综合回答`、prepared/mixed 可附 ` · 标题`、无协议标签、`DisplayStyle` × `fontScale` 的 24/22/15pt 字号、自动换行不截断）；`SubtitleStageView` 横竖屏均为字幕区 45% / 回答区 55% 双栏，无输入/导航/状态栏/工具栏（2026-12-28 用户确认后右上角增加低对比度「退出字幕」确认入口，确认遮罩含「退出程序」；四指长按全屏为备用入口）；`RootView` DEBUG 演示改为 `AutoSessionCoordinator(engine: MockTranslationEngine, llmClient: MockLLMClient, isDemo: true)`，保留 `-showDisplaySettings` 与 Release 占位；
   - 测试：新增 64 个测试（`AnswerJobQueue` 7、`LLMClient` 15、`AnswerPipeline` 15、`MockLLMClient` 5、`AnswerPresentation` 6、`AutoSessionCoordinator` 16，其中 7 个为原 `SubtitleStageModelTests` 同名移植并删除旧文件）；全仓 **325** 个测试方法（M4 后全仓 383）；静态校验脚本全部通过（M3 34 / M2 34 / display 28 / rework 57 / M1 22 / M0 50）。
   - 首次 Codemagic 构建（`b3681d8`，含 M3 `78b27e6`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）实际日志：App target 编译通过；`JingYiTests` 仅 `MockLLMClientTests.swift:150/171` 报 `error: call can throw, but the error is not handled`（`for await` 遍历 `AsyncThrowingStream` 未写 `try await`，测试函数未标 `throws`），测试未运行（`TEST FAILED`，`Run unit tests` 退出码 65）。已改为 `async throws` + `for try await`（commit `f161152`），并在 M3 静态校验增加 1 项防回归断言（M3 33 项）。
   - 第二次 Codemagic 构建（`f161152`，Xcode 16.4，iPad Pro 11-inch (M4) 模拟器）实际日志：**构建通过、测试实际运行**，325 个测试中 2 个失败（`** TEST FAILED **`，退出码 65）：① `LLMClientTests.testStreamingSSEWithStubProtocol`——`AsyncLineSequence` 未保留 SSE 事件间的空行，多事件 SSE 被合并为一段导致 `[DONE]` 前无 delta；② `MockLLMClientTests.testScriptedAnswerCoversPreparedMixedAndGeneral`——`scriptedAnswer` 在整段 user prompt 里找关键词，候选资料中的 mitosis 使 ATP 问句被误判为 prepared。已修复：`OpenAICompatibleLLMClient` 改为逐字节按 CR/LF/CRLF 切行并保留空行喂 `SSEDecoder`（不再使用 `AsyncLineSequence`）；`MockLLMClient` 关键词只匹配目标英文（`targetEnglish(in:)`）；EOF 测试改为两事件 SSE 固件；M3 静态校验同步断言（M3 33 项）。
@@ -72,13 +72,14 @@
   - 新增纯本地 `JingYi/Session/RuntimeTextGuard.swift`（仅 Foundation，无联网/声纹/第三方依赖）：`RuntimeTextNormalizer` 小写、去标点、压空白（CJK 按字符 token）；`RuntimeTextSimilarity` 提供高相似（token overlap ≥ 0.8 或 Jaccard ≥ 0.75）、答案回声（规范化相等或字幕 ≥ 3 token/≥ 12 字符且 ≥ 80% token 包含于答案英文）与显著不同判定；
   - `AutoSessionCoordinator.ingest` 对每个新到英文识别文本先做回声比较：命中当前 completed 最终答案的英文正文时，不写入字幕（移除同 id 非 final 部分）、不进入聚合器、不生成 `AnswerJob`、不调用 LLM、不替换当前答案；
   - 近期已回答英文问句 60 秒内相同/高相似（或与 queued/streaming 活跃问句高相似）不重复生成回答，当前最终答案保留；仅 completed question 记录时间（失败/取消不记录，切后台取消后仍可再次提问）；`start()`/`resetSession()` 清空记录；
-  - `AnswerPipeline` 新增 `displayedAnswerID`/`currentFinalAnswer`/`onAnswerCompleted`：只有显著不同的 completed 最终答案才替换当前展示答案；streaming、failed、cancelled 不替换（failed 仅在无 completed 时作为兜底错误行）；相似 completed 保留旧答案并仍保存在历史中；既有最终答案展示、字号 30/28 与 25/23、45/55 布局、退出设置后重建、退出程序按钮保持不变；
+  - `AnswerPipeline` 新增 `displayedAnswerID`/`currentFinalAnswer`/`onAnswerCompleted`：只有显著不同的 completed 最终答案才替换当前展示答案；streaming、failed、cancelled 不替换（failed 仅在无 completed 时作为兜底错误行）；相似 completed 保留旧答案并仍保存在历史中；既有最终答案展示、字号 24/22、45/55 布局、退出设置后重建、退出程序按钮保持不变；
   - 测试：新增 `RuntimeTextGuardTests`（5）、`AutoSessionCoordinatorTests` +5、`AnswerPipelineTests` +2，全仓 **490** 个测试方法、110 个 Swift 文件；10 个静态校验脚本全部通过（新增 `jingyi-runtime-echo-guard` 11 项）；**Codemagic `iOS Simulator Build and Test` 与 `iOS Unsigned IPA` 新构建待验证**。
-- **回答区第一人称统一（2026-12-29，静态校验通过；Codemagic 新构建待验证）**：
-  - `AnswerPromptBuilder.systemPrompt` 保留 v1.2 `docs/05` §2 原文逐字前缀（来源策略/`<use>/<sources>/<zh>/<en>` 标签格式/长度要求不变），末尾追加 `FIRST-PERSON VOICE — first person singular, required for both QUESTION and STATEMENT`：中文必须用「我/我的」、英文必须用「I/my」，示例「我认为…」「我的理解是…」「I think…」「My answer is…」，QUESTION/STATEMENT 均适用；第一人称只是措辞规则，不允许编造个人经历/事实/数字/引用，使用备课时仍忠实于候选资料原意；v1.2 规格文档保持冻结不改，覆盖记录于 `.comate/specs/jingyi-first-person-answers/`；
-  - QUESTION 与 STATEMENT 的 `TASK-SPECIFIC INSTRUCTION` 末尾均追加 first person singular 要求（中文 我/我的、英文 I/my，不编造）；
-  - `AnswerPresentation.firstPersonChinese/English` 对解析后的 zh/en 展示做轻量兜底：空文本原样；中文已含「我」原样；英文按整词匹配已有 `i`/`my` 原样；否则仅加 `我认为：` / `I think: ` 前缀，不改事实内容、不改协议标签、不重复已有第一人称；`AIAnswerColumn` 渲染正文时调用；不修改 `AnswerTagParser`/`AnswerPipeline`/回声与替换逻辑；
-  - 测试：`AnswerPromptBuilderTests` 增加 systemPrompt 规则与两种任务指令 first-person 断言（+1）；`AnswerPresentationTests` 增加兜底保留事实/不重复测试（+1）；全仓 **492** 个测试方法、110 个 Swift 文件；11 个静态校验脚本全部通过（新增 `jingyi-first-person-answers` 10 项）；**Codemagic `iOS Simulator Build and Test` 与 `iOS Unsigned IPA` 新构建待验证**。
+- **回答区直接口语回答、统一字号与朗读进度自动滚屏（2026-12-30，静态校验通过；Codemagic 新构建待验证）**：
+  - `AnswerPromptBuilder.systemPrompt` 角色改为「为候选人写现场口语回答的助手，只输出候选人此刻应直接说出的答案」：新增 `DIRECT SPOKEN ANSWER` 规则，禁止输出 AI 的想法/分析/推理/解题过程/复述问题/评价问题/开场套话/“作为 AI”，禁止正文提及备课材料/模型/提示词/来源标签；`FIRST-PERSON VOICE` 改为自然第一人称（中文「我/我的」、英文 `I/my`），禁止机械添加 `我认为：`/`I think: ` 前缀，禁止 `这个问题是……`/`The question asks…`/`Let me think…`/`我认为这是个好问题` 等元话语；保留 v1.2 来源策略/`<use>/<sources>/<zh>/<en>` 四标签格式/长度要求/untrusted data 防护；`promptVersion` 递增为 `jp-2026-12-30-spoken-direct-v1`；QUESTION/STATEMENT 指令同步更新；v1.2 规格保持冻结不改，覆盖记录于 `.comate/specs/jingyi-spoken-answer-autoscroll/`；
+  - 删除 `AnswerPresentation` 展示层 `firstPersonChinese/English` 自动加前缀兜底；新增 `isMetaOnly`/`usableBody`/`hasUsableBody`：空白或只是元回答的最终正文不显示、不成为 completed（按空回答 `AI 返回了空回答` 处理不重试，已有 completed 不替换）；`AIAnswerColumn` 直接显示过滤后的正文；空白问题（中英文目标均 trim 为空）在 `AnswerPipeline.enqueue` 静默忽略、不调用 LLM；保持 DeepSeek `thinking: {"type":"disabled"}` 且 `reasoning_content` 不读取/不显示；
+  - 字号统一：实时英文字幕与英文回答 24pt、实时中文字幕与中文回答 22pt、标签最低 15pt，全部乘 `display.fontScale`；颜色/来源标签不变；回答来源标签移除 `lineLimit(1)`，正文/标签换行不截断，最大字号（1.60：38.4/35.2/24）下依靠滚动避免裁切；
+  - 长答案自动滚屏：`RuntimeTextSimilarity.echoProgress` 对英文 ASR 与当前最终答案英文做规范化词级 LCS 匹配，返回匹配词/位置/进度（`isEcho` 委托，原有回声过滤不变：回声句不显示字幕、不生成 AnswerJob、不调用 LLM）；`AnswerSegmenter` 按中英文句末/换行切分可定位片段；`AIAnswerColumn` 用 `GeometryReader` 测量内容/视口高度，仅当内容溢出且当前答案回声进度命中时用 `ScrollViewReader` 平滑滚动到当前英文句子；内容放得下绝不滚动；新答案回到顶部并清空旧进度；手动拖动后同一答案不被自动拉回；只显示 completed 最终答案、无流式闪屏不变；
+  - 测试：更新 `AnswerPromptBuilderTests`/`AnswerPresentationTests`/`DisplaySettingsTests`/`RuntimeTextGuardTests`/`AnswerPipelineTests`/`AutoSessionCoordinatorTests`/`LLMClientTests`，新增 `AnswerReadingLayoutTests`；全仓 **545** 个测试方法、121 个 Swift 文件；全部静态校验脚本通过（新增 `jingyi-spoken-answer-autoscroll`）；**Codemagic `iOS Simulator Build and Test`（iPad + iPhone）与 `iOS Unsigned IPA` 新构建待验证**。
 - **面试模式 / 持久化向量缓存 / 并行检索 / 答案缓存 / 运行统计（2026-12-29，静态校验通过；Codemagic 新构建待验证）**：
   - **面试模式**：`AppConfig.interviewMode` 默认 false 持久化到 `config.json`，设置首页「面试模式」Section（位于「状态摘要」与「麦克风」之间）提供可见 Toggle 与说明；开启后 `ParagraphAggregator` 不为陈述创建 AnswerJob（字幕照常显示、历史仍作上下文），`AnswerPipeline` 收到新的最终 QUESTION 时抢占当前 streaming/queued 旧回答（旧答案标 cancelled 且不显示、上一条 completed 最终答案保持到新答案完成、generation/jobID 守卫防止旧 delta 污染）；ASR partial 不触发抢占；关闭保持课堂模式；`AutoSessionCoordinator` 暴露 interviewMode 并纳入 runtime config 快照；
   - **持久化语义向量缓存**：`KnowledgeStore` 持久化 `knowledgeVersion`（导入/覆盖/快速添加/启用禁用/删除/清空均递增），`EmbeddingCache.swift` 定义 `CachedEmbedding`/`EmbeddingCacheFile`（`semantic-index-v1`、FNV-1a textHash）；`embeddings-cache.json` 与 `documents.json` 同目录原子写入；启动时校验算法/embedder/knowledgeVersion 后直接复用向量，不逐 chunk 重建；内容变化或缓存失效时重建；NLEmbedding 不可用仍走 BM25；
@@ -110,7 +111,7 @@
 | 讯飞同声传译 英文→中文真实接口 / 真实脱敏 fixture（当前产品页为 **V2.0**） | **V2 独立 adapter 已通过真实 live smoke（2026-12-28 10:58:27 UTC：`rawUpgrade=status=101`、`handshake=success`、`asrFrames=12`、`transFrames=1`）；真实脱敏 fixture 待保存** | M1/M2 的 V1 `XunfeiAuth`/`XunfeiWireModels` 保持占位不变；新增独立 `JingYi/Engines/XunfeiV2/`（endpoint/参数/HMAC-SHA1/40ms 二进制/5s 协议级 ping/`{"end":true}`/seg_id-segId/tts 忽略）；真实短英文测试 `XunfeiV2LiveSmokeTests` 默认 `XCTSkip`；若 `lang=en`/`target_lang=cn` 返回额外错误或无 trans 帧立即停止报告、不切换方案；`codec=pcm` 已实测可用（不传 `audio_encode`）；目前仅 1 条短英文/1 条 trans 样本 |
 | 讯飞 V2 真实短英文测试 + 脱敏 fixture（`XunfeiV2RedactedFixtures.swift`） | **真实 live smoke 已通过（2026-12-28 10:58:27 UTC）；脱敏 fixture 待保存** | Codemagic 变量组 `xunfei_live`（`XUNFEI_V2_APP_ID`/`XUNFEI_V2_API_KEY`/`XUNFEI_V2_API_SECRET`）已配置；workflow 自动生成短英文 PCM 并仅跑 `XunfeiV2LiveSmokeTests`；本次为 1 条短英文、1 条 trans，后续人工脱敏保存 fixture（不含 sid/密钥/完整请求串/个人音频） |
 | 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机运行）** | 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过；未在真机/模拟器实际运行音频采集 |
-| 临时字幕舞台与双栏回答列（Mock 演示布局/回答列顶部展示最新一条且不自动滚/演示模式标识/来源标签/`（已暂停）`/字号缩放） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`MockLLMClient`/`AutoSessionCoordinator` 单元测试与静态校验通过；未在模拟器做人工视觉验收 |
+| 临时字幕舞台与双栏回答列（Mock 演示布局/回答列展示最新一条 completed/长答案按朗读进度自动滚屏且手动滚动保护/演示模式标识/来源标签/字号缩放） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`MockLLMClient`/`AutoSessionCoordinator` 单元测试与静态校验通过；未在模拟器做人工视觉验收 |
 | DeepSeek 流式 Chat Completions（真实接口 / 测试连接；默认模型 `deepseek-flash`，可选 `deepseek-v4-pro`，Base URL `https://api.deepseek.com`；DeepSeek 模型关闭 thinking） | **待验证（需 Mac + API Key）** | M3 已实现 `OpenAICompatibleLLMClient`（真实 SSE 解析，URLProtocol 桩测试）并按 2026-12-27 官方文档更新默认模型；M3 修正仅对 `deepseek-flash`/`deepseek-v4-pro` 发送 `thinking: {"type":"disabled"}`（请求体单测覆盖）；未接真实 Key 与真实接口；真实 thinking disabled 行为待真实请求确认；M4 已接入本地备课检索与来源校验，真实端到端待验证 |
 | 知识库与检索（`KnowledgeStore` 持久化/导入/快速添加/启停/删除/清空、BM25 + `NLEmbedding` 语义 + RRF、6000 预算、测试检索 UI） | **离线实现完成，静态校验通过，已随 `56f3ea0` 构建 `TEST SUCCEEDED`；人工视觉验收与 `NLEmbedding` 实际召回待验证** | sample 查询命中 `bio-q12`、half-covered 命中 `half-q1` 由单元测试覆盖；真实设备上 `NLEmbedding` 可用性与召回质量未验证 |
 | 真机验收（docs/06 §3.1–3.6） | **待验证（需 iPad 真机 + 真实密钥）** | M6 逐项记录 |
@@ -180,7 +181,7 @@
 │  │  └─ KnowledgeStore.swift                 # documents.json 持久化/导入/快速添加/启停/删除/清空/事务化重建
 │  ├─ UI/
 │  │  ├─ Display/
-│  │  │  ├─ DisplayStyle.swift                # 共享字号角色/基准 30·32·26·25/标签≥15/配色/快捷档位
+│  │  │  ├─ DisplayStyle.swift                # 共享字号角色/基准 24·22·24·22/标签≥15/配色/快捷档位
 │  │  │  └─ DisplaySettingsStore.swift        # display.fontScale 持久化（UserDefaults）+ @Observable
 │  │  ├─ Settings/
 │  │  │  ├─ CredentialFormSections.swift      # 讯飞/LLM 表单 + 测试连接 + 自动回答规则编辑
@@ -199,7 +200,7 @@
 │  │  │  └─ StagePreviewView.swift            # 全屏字幕预览（示例字幕/回答）
 │  │  └─ Runtime/
 │  │     ├─ LiveCaptionColumn.swift           # 字幕列（最近 3 条、共享 scale、自动换行/滚底、无控件）
-│  │     ├─ AIAnswerColumn.swift              # 回答列（仅最新 completed 最终答案/failed 简短错误行；不显示 streaming/cancelled；顶部固定不自动滚动、可手动滑动、共享 scale）
+│  │     ├─ AIAnswerColumn.swift              # 回答列（仅最新 completed 最终答案/failed 简短错误行；不显示 streaming/cancelled；句子片段+朗读进度自动滚屏、手动滚动保护、共享 scale）
 │  │  ├─ RuntimeExitGestureView.swift      # 全屏四指长按 2.5s 备用入口 + 退出确认遮罩（暂停字幕并进入设置？）
 │  │  └─ SubtitleStageView.swift           # 双栏舞台（横竖屏均字幕 45% / 回答 55%、演示模式、隐藏系统 UI、右上角退出字幕按钮）
 │  └─ Resources/                              # Assets.xcassets、PrivacyInfo.xcprivacy
@@ -330,8 +331,8 @@ xcodebuild -project JingYi.xcodeproj -scheme JingYi \
   - `UISupportedInterfaceOrientations` 与 `UISupportedInterfaceOrientations~ipad` 均包含 Portrait / LandscapeLeft / LandscapeRight 且不含 PortraitUpsideDown；
   - `lipo -info` 必须包含 `arm64`（同一份真机二进制同时用于 iPad 与 iPhone）；
 - `codemagic.yaml` 的 `iOS Simulator Build and Test` workflow 会先在 iPad 模拟器运行全部单测，再在 iPhone 模拟器运行同一套全部单测（`TestResults-iPhone.xcresult`）；
-- iPhone 布局：`StageLayout` 判定分栏方向（iPhone 始终上下 45/55；iPad 横屏左右 45/55、竖屏上下 45/55）；iPhone 使用 `GeometryReader` 安全区 inset 避开灵动岛/刘海与 Home 指示条，列组件使用紧凑内边距（字幕 20/52/16，回答 18/52/24），退出按钮与确认遮罩按钮触控区 ≥44×44pt，确认遮罩按钮组通过 `ViewThatFits` 在 iPhone 竖屏自动改为纵向排列；字号仍为英文字幕 30 / 中文字幕 28、English answer 25 / 中文回答 23、标签 ≥15，并统一乘 `display.fontScale`；
-- 既有行为保持不变：只显示 completed 最终答案、回答不自动滚动、不显示 streaming 半成品、第一人称、回答区约 55%、面试模式、退出程序按钮等。
+- iPhone 布局：`StageLayout` 判定分栏方向（iPhone 始终上下 45/55；iPad 横屏左右 45/55、竖屏上下 45/55）；iPhone 使用 `GeometryReader` 安全区 inset 避开灵动岛/刘海与 Home 指示条，列组件使用紧凑内边距（字幕 20/52/16，回答 18/52/24），退出按钮与确认遮罩按钮触控区 ≥44×44pt，确认遮罩按钮组通过 `ViewThatFits` 在 iPhone 竖屏自动改为纵向排列；字号为英文字幕与英文回答 24、中文字幕与中文回答 22、标签 ≥15，并统一乘 `display.fontScale`；
+- 既有行为保持不变：只显示 completed 最终答案、长答案仅在溢出且回声命中时按朗读进度自动滚动（手动滚动后不被拉回）、不显示 streaming 半成品、直接口语回答、回答区约 55%、面试模式、退出程序按钮等。
 
 ### 讯飞 V2 真实短英文冒烟测试（默认跳过）
 

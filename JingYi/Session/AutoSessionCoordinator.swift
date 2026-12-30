@@ -20,6 +20,8 @@ final class AutoSessionCoordinator {
     private let maxStoredCaptions = 50
 
     private(set) var captions: [CaptionSegment] = []
+    /// 当前展示最终答案的英文朗读进度（由答案回声匹配驱动）；新答案替换后清空。
+    private(set) var answerReadProgress: AnswerReadProgress?
     private(set) var connectionState: EngineConnectionState = .idle
     private(set) var audioNotice: String?
     private(set) var isRunning = false
@@ -64,6 +66,7 @@ final class AutoSessionCoordinator {
         }
         self.pipeline.onAnswerCompleted = { [weak self] answer in
             self?.recordAnsweredQuestion(answer)
+            self?.resetAnswerReadProgressIfNeeded(completedAnswerID: answer.id)
         }
     }
 
@@ -112,6 +115,7 @@ final class AutoSessionCoordinator {
         isSuspended = false
         audioNotice = nil
         captions.removeAll()
+        answerReadProgress = nil
         aggregator.reset()
         pipeline.reset()
         recentAnsweredQuestions.removeAll()
@@ -161,6 +165,7 @@ final class AutoSessionCoordinator {
     func resetSession() {
         captions.removeAll()
         audioNotice = nil
+        answerReadProgress = nil
         aggregator.reset()
         pipeline.reset()
         recentAnsweredQuestions.removeAll()
@@ -195,7 +200,8 @@ final class AutoSessionCoordinator {
     }
 
     private func ingest(_ snapshot: CaptionSnapshot) {
-        if isAnswerEcho(snapshot.english) {
+        if let echo = answerEcho(for: snapshot.english) {
+            updateAnswerReadProgress(answerID: echo.answerID, echo: echo.echo)
             if let index = captions.firstIndex(where: { $0.id == snapshot.id }),
                !captions[index].isFinal {
                 captions.remove(at: index)
@@ -255,9 +261,31 @@ final class AutoSessionCoordinator {
 
     // MARK: - Answer echo / duplicate question suppression
 
-    private func isAnswerEcho(_ english: String) -> Bool {
-        guard let current = pipeline.currentFinalAnswer, !current.english.isEmpty else { return false }
-        return RuntimeTextSimilarity.isEcho(captionEnglish: english, answerEnglish: current.english)
+    private struct AnswerEchoHit {
+        let answerID: UUID
+        let echo: AnswerEchoProgress
+    }
+
+    private func answerEcho(for english: String) -> AnswerEchoHit? {
+        guard let current = pipeline.currentFinalAnswer, !current.english.isEmpty else { return nil }
+        let echo = RuntimeTextSimilarity.echoProgress(captionEnglish: english, answerEnglish: current.english)
+        guard echo.isEcho else { return nil }
+        return AnswerEchoHit(answerID: current.id, echo: echo)
+    }
+
+    private func updateAnswerReadProgress(answerID: UUID, echo: AnswerEchoProgress) {
+        // 同一答案只前进不回退，避免 ASR 片段修订造成滚动跳回。
+        if let existing = answerReadProgress,
+           existing.answerID == answerID,
+           existing.echo.progress >= echo.progress {
+            return
+        }
+        answerReadProgress = AnswerReadProgress(answerID: answerID, echo: echo)
+    }
+
+    private func resetAnswerReadProgressIfNeeded(completedAnswerID: UUID) {
+        guard pipeline.currentFinalAnswer?.id == completedAnswerID else { return }
+        answerReadProgress = nil
     }
 
     private func isDuplicateQuestion(_ english: String) -> Bool {

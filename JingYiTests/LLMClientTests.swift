@@ -506,4 +506,21 @@ final class LLMClientTests: XCTestCase {
         XCTAssertNil(result.error)
         XCTAssertEqual(result.events, [.delta("Hi")])
     }
+
+    func testStreamingIgnoresReasoningContentAndOnlyEmitsAnswerContent() async {
+        let body = "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"hidden thinking\"}}]}\n\n"
+            + "data: {\"choices\":[{\"delta\":{\"content\":\"Answer\"}}]}\n\n"
+            + "data: [DONE]\n\n"
+        stubResponse(body: body)
+        let client = makeClient()
+
+        let result = await collect(client.stream(messages: [ChatMessage(role: .user, content: "hi")]))
+        XCTAssertNil(result.error)
+        XCTAssertEqual(result.deltas, ["Answer"])
+        XCTAssertFalse(result.deltas.joined().contains("hidden thinking"))
+
+        let eventResult = await collectEvents(client.streamEvents(messages: [ChatMessage(role: .user, content: "hi")]))
+        XCTAssertNil(eventResult.error)
+        XCTAssertEqual(eventResult.events, [.delta("Answer")])
+    }
 }

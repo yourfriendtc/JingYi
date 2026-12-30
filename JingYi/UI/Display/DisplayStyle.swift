@@ -48,14 +48,14 @@ enum DisplayStyle {
         return min(max(value, minFontScale), maxFontScale)
     }
 
-    /// 四类正文基准字号（英文字幕 30、中文字幕 28、English answer 25、中文回答 23；中文均比英文小 2 号）；
+    /// 四类正文基准字号（英文字幕 24、中文字幕 22、English answer 24、中文回答 22；中文均比英文小 2 号）；
     /// 标签/状态基准 15。
     static func baseFontSize(for role: DisplayTextRole) -> Double {
         switch role {
-        case .englishCaption: return 30
-        case .chineseCaption: return 28
-        case .chineseAnswer: return 23
-        case .englishAnswer: return 25
+        case .englishCaption: return 24
+        case .chineseCaption: return 22
+        case .chineseAnswer: return 22
+        case .englishAnswer: return 24
         case .label, .status: return 15
         }
     }

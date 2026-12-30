@@ -434,10 +434,11 @@ if start != -1:
     if end != -1:
         swift_prompt = builder[content_start:end]
 check(
-    "system prompt still preserves docs/05 §2 verbatim + appends first-person override",
+    "system prompt defines direct spoken answer + natural first person override",
     bool(swift_prompt)
-    and swift_prompt.startswith(expected_system_prompt + "\n")
-    and "FIRST-PERSON VOICE" in swift_prompt
+    and swift_prompt.startswith("You are an assistant writing a live spoken answer for the candidate.")
+    and "DIRECT SPOKEN ANSWER — output only what the candidate says aloud, for both QUESTION and STATEMENT:" in swift_prompt
+    and "FIRST-PERSON VOICE — natural first person singular, both QUESTION and STATEMENT:" in swift_prompt
     and "first person singular" in swift_prompt
     and "我" in swift_prompt
     and "我的" in swift_prompt

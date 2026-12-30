@@ -72,7 +72,7 @@ check(
 )
 
 check(
-    "RuntimeTextSimilarity: echo / duplicate question / significant difference heuristics",
+    "RuntimeTextSimilarity: echo / duplicate question / significant difference heuristics + word-level progress",
     all(token in guard for token in (
         "enum RuntimeTextSimilarity",
         "static let minimumEchoTokenCount = 3",
@@ -80,25 +80,32 @@ check(
         "static let echoContainmentRatio = 0.8",
         "static let overlapThreshold = 0.8",
         "static let jaccardThreshold = 0.75",
-        "static func isSimilar(_ lhs: String, _ rhs: String) -> Bool",
-        "static func isSimilarNormalized(_ lhs: String, _ rhs: String) -> Bool",
+        "struct AnswerEchoProgress: Equatable, Sendable",
+        "static func echoProgress(captionEnglish: String, answerEnglish: String) -> AnswerEchoProgress",
         "static func isEcho(captionEnglish: String, answerEnglish: String) -> Bool",
+        "echoProgress(captionEnglish: captionEnglish, answerEnglish: answerEnglish).isEcho",
+        "private static func lcsAlignment(",
+        "static func isSimilarNormalized(_ lhs: String, _ rhs: String) -> Bool",
         "static func isSignificantlyDifferent(",
         "isMainContentContained",
     )),
 )
 
 check(
-    "AutoSessionCoordinator: answer echo filter suppresses captions/aggregator/jobs",
+    "AutoSessionCoordinator: answer echo filter suppresses captions/aggregator/jobs and updates read progress",
     all(token in coord for token in (
         "static let questionDedupWindow: TimeInterval = 60",
         "private var recentAnsweredQuestions: [(normalized: String, at: Date)] = []",
         "self.pipeline.onAnswerCompleted = { [weak self] answer in",
-        "private func isAnswerEcho(_ english: String) -> Bool",
-        "RuntimeTextSimilarity.isEcho(captionEnglish: english, answerEnglish: current.english)",
-        "if isAnswerEcho(snapshot.english)",
+        "private(set) var answerReadProgress: AnswerReadProgress?",
+        "private func answerEcho(for english: String) -> AnswerEchoHit?",
+        "RuntimeTextSimilarity.echoProgress(captionEnglish: english, answerEnglish: current.english)",
+        "if let echo = answerEcho(for: snapshot.english) {",
+        "updateAnswerReadProgress(answerID: echo.answerID, echo: echo.echo)",
         "!captions[index].isFinal",
         "captions.remove(at: index)",
+        "guard echo.isEcho else { return nil }",
+        "private func updateAnswerReadProgress(answerID: UUID, echo: AnswerEchoProgress)",
     )),
 )
 

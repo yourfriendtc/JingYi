@@ -450,7 +450,7 @@ check(
         "let parsed = parser.ingest(delta)",
         "let final = parser.finish(validSourceIDs: validSourceIDs, titles: titles)",
         "throw LLMClientError.emptyResponse",
-        "applyFinal(final, to: job.id)",
+        "applyFinal(sanitized, to: job.id)",
         "answers[index].sourceTitles = parsed.sourceTitles",
         "if let mode = parsed.mode {",
     )),
@@ -556,37 +556,38 @@ check(
     and caption_file.count("fixedSize(horizontal: false, vertical: true)") >= 3,
 )
 check(
-    "AIAnswerColumn: latest visible completed/failed only, failed error line only, shared scale, wrap, no auto-scroll",
+    "AIAnswerColumn: latest visible completed/failed only, failed error line only, shared scale, wrap, progress auto-scroll with manual guard",
     all(token in answer_file for token in (
         "struct AIAnswerColumn: View",
         "let answers: [AIAnswer]",
         "let scale: Double",
+        "var readProgress: AnswerReadProgress? = nil",
         "private var latestAnswer: AIAnswer?",
         "answers.last(where: AnswerPresentation.isVisible)",
         "ScrollView(.vertical, showsIndicators: true)",
         "answerCard(answer)",
         ".id(answer.id)",
-        ".id(latestAnswer?.id)",
         "AnswerPresentation.sourceLabel(mode: answer.mode, sourceTitles: answer.sourceTitles)",
         "AnswerPresentation.errorText(for: answer)",
         "if let error = AnswerPresentation.errorText(for: answer) {",
-        "AnswerPresentation.firstPersonChinese(answer.chinese)",
-        "AnswerPresentation.firstPersonEnglish(answer.english)",
+        "AnswerPresentation.usableBody(answer.chinese)",
+        "AnswerPresentation.usableBody(answer.english)",
+        "AnswerSegmenter.sentences(text)",
         "DisplayStyle.font(for: .label, scale: scale)",
         "DisplayStyle.font(for: .status, scale: scale)",
         "DisplayStyle.font(for: .chineseAnswer, scale: scale)",
         "DisplayStyle.font(for: .englishAnswer, scale: scale)",
+        "ScrollViewReader",
+        "AnswerAutoScrollPlan.action(",
+        "proxy.scrollTo(\"answer-en-\\(index)\", anchor: .center)",
+        "DragGesture(minimumDistance: 8)",
     ))
     and "pausedSuffix" not in answer_file
-    and "ScrollViewReader" not in answer_file
-    and "scrollToBottom" not in answer_file
-    and "answer-bottom-anchor" not in answer_file
+    and "firstPerson" not in answer_file
     and ".scrollDisabled" not in answer_file
-    and ".onChange" not in answer_file
-    and "animation" not in answer_file.lower()
-    and answer_file.count("fixedSize(horizontal: false, vertical: true)") >= 4
-    and answer_file.count("lineLimit") == 1
-    and ".lineLimit(1)" in answer_file,
+    and "answer-bottom-anchor" not in answer_file
+    and "lineLimit" not in answer_file
+    and answer_file.count("fixedSize(horizontal: false, vertical: true)") >= 4,
 )
 check(
     "SubtitleStageView: StageLayout 45/55 layout, iPhone stacked compact mode with safe area, shared fontScale, demo label, hidden system UI",
@@ -602,7 +603,8 @@ check(
         "HStack(alignment: .top, spacing: 0)",
         "VStack(alignment: .leading, spacing: 0)",
         "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale, compact: compact)",
-        "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)",
+        "AIAnswerColumn(",
+        "readProgress: coordinator.answerReadProgress",
         "StageLayout.captionExtent(total: Double(contentWidth))",
         "StageLayout.captionExtent(total: Double(contentHeight))",
         'Text("演示模式")',

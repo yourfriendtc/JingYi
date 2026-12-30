@@ -553,6 +553,8 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.answers.count, 1, "回声不生成新 AnswerJob")
         XCTAssertEqual(client.requestCount, 1, "回声不调用 LLM")
         XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[0].id])
+        XCTAssertEqual(coordinator.answerReadProgress?.answerID, currentAnswerID)
+        XCTAssertEqual(coordinator.answerReadProgress?.echo.progress ?? 0, 1.0, accuracy: 0.0001)
 
         // 同一 id 的 partial 先显示、随后变成回声时移除，避免误显。
         let echoID = UUID()
@@ -572,6 +574,67 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.captions.count, 1, "回声 partial 被移除")
         XCTAssertEqual(coordinator.answers.count, 1)
         XCTAssertEqual(client.requestCount, 1)
+        XCTAssertEqual(coordinator.answerReadProgress?.answerID, currentAnswerID)
+    }
+
+    func testAnswerEchoProgressAdvancesAndClearsOnNewAnswer() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(
+                zh: "有丝分裂产生两个遗传信息相同的体细胞，减数分裂产生四个染色体数目减半的生殖细胞。",
+                en: "Mitosis produces two genetically identical body cells while meiosis produces four gametes with half the chromosome number."
+            ),
+            generalScript(zh: "细胞通过替换受损碱基修复 DNA。", en: "Cells repair DNA by replacing damaged bases.")
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is mitosis?",
+            chinese: "什么是有丝分裂？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        let firstID = coordinator.answers[0].id
+        XCTAssertNil(coordinator.answerReadProgress)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Mitosis produces two genetically identical body cells.",
+            chinese: "有丝分裂产生两个遗传信息相同的体细胞。",
+            isFinal: true
+        )))
+        let firstProgress = coordinator.answerReadProgress?.echo.progress ?? 0
+        XCTAssertEqual(coordinator.answerReadProgress?.answerID, firstID)
+        XCTAssertGreaterThan(firstProgress, 0)
+        XCTAssertLessThan(firstProgress, 1)
+        XCTAssertEqual(coordinator.captions.count, 1, "回声句不作为字幕显示")
+        XCTAssertEqual(coordinator.answers.count, 1, "回声不生成 AnswerJob")
+        XCTAssertEqual(client.requestCount, 1, "回声不调用 LLM")
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Mitosis produces two genetically identical body cells while meiosis produces four gametes with half the chromosome number.",
+            chinese: "有丝分裂产生两个遗传信息相同的体细胞，减数分裂产生四个染色体数目减半的生殖细胞。",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.answerReadProgress?.echo.progress ?? 0, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(client.requestCount, 1)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "How do cells repair DNA damage?",
+            chinese: "细胞如何修复 DNA 损伤？",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 2 && coordinator.answers[1].status == .completed
+        }
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[1].id])
+        XCTAssertNil(coordinator.answerReadProgress, "新答案替换后清空旧朗读进度")
+        XCTAssertEqual(client.requestCount, 2)
     }
 
     func testDuplicateQuestionWithinWindowDoesNotRegenerateAnswer() async {

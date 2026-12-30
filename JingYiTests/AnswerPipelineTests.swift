@@ -83,6 +83,60 @@ final class AnswerPipelineTests: XCTestCase {
         XCTAssertTrue(messages[1].content.contains("为什么睡眠对记忆很重要？"))
     }
 
+    func testBlankTargetIsSilentlyIgnoredWithoutLLMCall() {
+        let client = FakeLLMClient(scripts: [
+            [generalAnswer(zh: "不应调用", en: "Should not call")]
+        ])
+        let pipeline = makePipeline(client: client)
+
+        pipeline.enqueue(makeJob(english: "   ", chinese: " \n\t "))
+
+        XCTAssertTrue(pipeline.answers.isEmpty)
+        XCTAssertTrue(pipeline.visibleAnswers.isEmpty)
+        XCTAssertEqual(client.requestCount, 0)
+        XCTAssertFalse(pipeline.isWorking)
+    }
+
+    func testMetaOnlyFinalAnswerIsNotCompletedVisible() async {
+        let metaScript: FakeLLMStep = .delta(
+            "<use>general</use><sources>none</sources><zh>这个问题是……</zh><en>The question asks what ATP is.</en>"
+        )
+        let client = FakeLLMClient(scripts: [
+            [metaScript],
+            [generalAnswer(zh: "有丝分裂产生两个体细胞。", en: "Mitosis produces two body cells.")],
+            [metaScript]
+        ])
+        let pipeline = makePipeline(client: client)
+
+        let firstMeta = makeJob(english: "What is mitosis?")
+        pipeline.enqueue(firstMeta)
+        await waitUntilCondition { pipeline.answers.first?.status == .failed }
+        XCTAssertEqual(pipeline.answers[0].errorMessage, "AI 返回了空回答")
+        XCTAssertFalse(pipeline.answers[0].status == .completed)
+        XCTAssertFalse(pipeline.visibleAnswers.contains { $0.status == .completed }, "元回答不得成为可见最终答案")
+        XCTAssertFalse(pipeline.visibleAnswers.contains {
+            $0.chinese.contains("这个问题是") || $0.english.contains("The question asks")
+        }, "元回答正文不得显示")
+        XCTAssertEqual(client.requestCount, 1, "元回答按空回答处理，不重试")
+
+        let normal = makeJob(english: "Explain mitosis.")
+        pipeline.enqueue(normal)
+        await waitUntilCondition {
+            pipeline.answers.count == 2 && pipeline.answers[1].status == .completed
+        }
+        let normalID = pipeline.answers[1].id
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [normalID])
+
+        let secondMeta = makeJob(english: "What is ATP?")
+        pipeline.enqueue(secondMeta)
+        await waitUntilCondition {
+            pipeline.answers.count == 3 && pipeline.answers[2].status == .failed
+        }
+        XCTAssertEqual(pipeline.answers[2].errorMessage, "AI 返回了空回答")
+        XCTAssertEqual(pipeline.visibleAnswers.map(\.id), [normalID], "元回答不得替换当前最终答案")
+        XCTAssertEqual(client.requestCount, 3)
+    }
+
     // MARK: - Priority / single worker
 
     func testQuestionDoesNotPreemptRunningStatementAndRunsNext() async {

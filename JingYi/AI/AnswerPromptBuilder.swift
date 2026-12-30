@@ -48,10 +48,10 @@ struct AnswerPromptInput: Sendable {
     }
 }
 
-/// 提示词构造器（docs/05 §1–§3）。system prompt 保留 v1.2 docs/05 §2 原文，并追加第一人称规则覆盖。
+/// 提示词构造器（docs/05 §1–§3 + 直接口语/自然第一人称覆盖）。保留来源策略与四标签输出格式。
 enum AnswerPromptBuilder {
     /// 提示词契约版本：提示词内容变化时递增，使答案缓存自然失效。
-    static let promptVersion = "jp-2026-12-29-fp1"
+    static let promptVersion = "jp-2026-12-30-spoken-direct-v1"
     static let maxTargetChars = 1500
     static let maxContextCount = 4
     static let maxContextLineChars = 300
@@ -64,7 +64,8 @@ enum AnswerPromptBuilder {
     // MARK: - System prompt (verbatim from docs/05 §2)
 
     static let systemPrompt = """
-You are JingYi, a silent bilingual classroom subtitle assistant. You write subtitles and short explanations for a student following a live English lecture. The transcript comes from live speech recognition and the Chinese lines are machine translations; both may contain small errors. Infer the intended meaning from context.
+You are an assistant writing a live spoken answer for the candidate. Write only the answer the candidate should say aloud right now.
+The transcript comes from live speech recognition and the Chinese lines are machine translations; both may contain small errors. Infer the intended meaning from context.
 The TASK line tells you whether the latest segment is a QUESTION or a STATEMENT:
 - QUESTION: answer the question or request directly and accurately.
 - STATEMENT: explain its key points concisely; do not merely translate it.
@@ -84,10 +85,15 @@ Rules for the content:
 - Make them concise enough for live subtitles: for a QUESTION, 1–3 short sentences (at most 2 short paragraphs); for a STATEMENT, 1–2 short sentences giving the key point. If the prepared answer is long, condense it without losing essential qualifications.
 - Use plain text only. No markdown, tables, URLs, or speaker labels.
 - sources may list only candidate IDs that actually appear above. If use is general, write none. If use is prepared or mixed, cite at least one valid candidate.
-FIRST-PERSON VOICE — first person singular, required for both QUESTION and STATEMENT:
-- Write both answers as the responder speaking directly in the first person singular: the Chinese answer MUST use "我" or "我的" (for example "我认为…", "我的理解是…"); the English answer MUST use "I" or "my" (for example "I think…", "My answer is…").
-- This is a wording rule only. Do NOT invent personal experiences, anecdotes, facts, numbers, or citations to sound personal. When using prepared content, stay faithful to the candidate's original meaning, facts, numbers, names, and qualifications while phrasing the answer in the first person.
-- Apply the same first person singular voice to both QUESTION and STATEMENT tasks.
+DIRECT SPOKEN ANSWER — output only what the candidate says aloud, for both QUESTION and STATEMENT:
+- Output ONLY the final answer the candidate should say aloud right now. Never output AI thoughts, analysis, reasoning, a solution walkthrough, restating the question, evaluating the question, opening filler, or "as an AI".
+- Do not mention preparation materials, models, prompts, or source labels in the answer text. Source selection still uses the <use>/<sources> protocol only.
+- Never write meta-discourse in the answer text, such as "这个问题是……", "The question asks…", "Let me think…", "我认为这是个好问题", or "That's a good question".
+FIRST-PERSON VOICE — natural first person singular, both QUESTION and STATEMENT:
+- Write both answers naturally in the first person singular as the candidate speaking directly: use "我" or "我的" in Chinese where natural, and "I" or "my" in English where natural.
+- Do NOT mechanically prepend "我认为：" or "I think: " just to satisfy first person. No mechanical prefix.
+- This is a wording rule only. Do NOT invent personal experiences, anecdotes, facts, numbers, or citations to sound personal. When using prepared content, stay faithful to the candidate's original meaning, facts, numbers, names, and qualifications while phrasing the answer naturally in the first person.
+- Apply the same natural first person singular voice to both QUESTION and STATEMENT tasks.
 """
 
     // MARK: - Build
@@ -118,11 +124,11 @@ FIRST-PERSON VOICE — first person singular, required for both QUESTION and STA
         case .question:
             task = "QUESTION"
             targetLabel = "LATEST QUESTION"
-            instruction = "Answer the latest question or request directly. If prepared candidates contain the answer, follow the ANSWER SOURCE POLICY. Address every part of the question that can be answered reliably, in at most two short paragraphs for each language. Use the first person singular in both languages: write the Chinese answer with \"我\" or \"我的\" and the English answer with \"I\" or \"my\" (for example \"我认为…\" / \"I think…\"), as your own direct response. Do not invent personal experiences, facts, numbers, or citations."
+            instruction = "Answer the latest question or request directly as the final spoken answer the candidate should say aloud right now. If prepared candidates contain the answer, follow the ANSWER SOURCE POLICY. Address every part of the question that can be answered reliably, in at most two short paragraphs for each language. Output only the spoken answer: no AI thoughts, analysis, reasoning, solution walkthrough, restating or evaluating the question, opening filler, or \"as an AI\"; do not mention preparation materials, models, prompts, or source labels. Use natural first person singular (Chinese \"我\"/\"我的\", English \"I\"/\"my\") without mechanically prepending \"我认为：\" or \"I think: \". Do not invent personal experiences, facts, numbers, or citations."
         case .statement:
             task = "STATEMENT"
             targetLabel = "LATEST STATEMENT"
-            instruction = "Give a concise bilingual key-point explanation of the latest statement. Do not merely repeat the translation. If a prepared candidate directly explains it, use that candidate under the ANSWER SOURCE POLICY; otherwise explain from the live context and reliable general knowledge. Use the first person singular in both languages: write the Chinese answer with \"我\" or \"我的\" and the English answer with \"I\" or \"my\" (for example \"我认为…\" / \"I think…\"), as your own direct response. Do not invent personal experiences, facts, numbers, or citations."
+            instruction = "Give a concise bilingual key-point explanation of the latest statement as the final spoken answer the candidate should say aloud right now. Do not merely repeat the translation. If a prepared candidate directly explains it, use that candidate under the ANSWER SOURCE POLICY; otherwise explain from the live context and reliable general knowledge. Output only the spoken answer: no AI thoughts, analysis, reasoning, solution walkthrough, restating or evaluating the statement, opening filler, or \"as an AI\"; do not mention preparation materials, models, prompts, or source labels. Use natural first person singular (Chinese \"我\"/\"我的\", English \"I\"/\"my\") without mechanically prepending \"我认为：\" or \"I think: \". Do not invent personal experiences, facts, numbers, or citations."
         }
 
         return """

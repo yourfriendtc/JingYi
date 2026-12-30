@@ -347,8 +347,8 @@ check(
     )) and all(token in display_style_file for token in (
         "0xF6 / 255.0",
         "0x15 / 255.0",
-        "case .englishCaption: return 30",
-        "case .chineseCaption: return 28",
+        "case .englishCaption: return 24",
+        "case .chineseCaption: return 22",
     )),
 )
 

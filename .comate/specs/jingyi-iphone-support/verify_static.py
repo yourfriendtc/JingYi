@@ -244,7 +244,8 @@ check(
         "StageLayout.captionExtent(total: Double(contentWidth))",
         "StageLayout.captionExtent(total: Double(contentHeight))",
         "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale, compact: compact)",
-        "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)",
+        "AIAnswerColumn(",
+        "readProgress: coordinator.answerReadProgress",
         ".padding(insets)",
         "RuntimeExitGestureView",
         "RuntimeExitConfirmationOverlay(",
@@ -288,9 +289,10 @@ check(
     and "lineLimit" not in caption_file,
 )
 check(
-    "AIAnswerColumn compact paddings (18/52/24) with iPad defaults (36/64/56), completed-only/manual scroll/first-person preserved",
+    "AIAnswerColumn compact paddings (18/52/24) with iPad defaults (36/64/56), completed-only/progress scroll preserved",
     all(token in answer_file for token in (
         "var compact: Bool = false",
+        "var readProgress: AnswerReadProgress? = nil",
         "private var horizontalPadding: CGFloat { compact ? 18 : 36 }",
         "private var topPadding: CGFloat { compact ? 52 : 64 }",
         "private var bottomPadding: CGFloat { compact ? 24 : 56 }",
@@ -301,12 +303,16 @@ check(
         "ScrollView(.vertical, showsIndicators: true)",
         "DisplayStyle.font(for: .chineseAnswer, scale: scale)",
         "DisplayStyle.font(for: .englishAnswer, scale: scale)",
-        "AnswerPresentation.firstPersonChinese",
-        "AnswerPresentation.firstPersonEnglish",
-        ".lineLimit(1)",
+        "AnswerPresentation.usableBody(answer.chinese)",
+        "AnswerPresentation.usableBody(answer.english)",
+        "AnswerSegmenter.sentences(text)",
+        "AnswerAutoScrollPlan.action(",
+        "ScrollViewReader",
+        "DragGesture(minimumDistance: 8)",
     ))
     and ".scrollDisabled" not in answer_file
-    and answer_file.count("lineLimit") == 1,
+    and "lineLimit" not in answer_file
+    and "firstPerson" not in answer_file,
 )
 
 # ---------------------------------------------------------------- 7. overlay / preview / touch targets

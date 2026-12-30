@@ -57,10 +57,10 @@ final class DisplayStyleTests: XCTestCase {
     }
 
     func testBaseFontSizesForFourTextTypes() {
-        XCTAssertEqual(DisplayStyle.baseFontSize(for: .englishCaption), 30, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.baseFontSize(for: .chineseCaption), 28, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.baseFontSize(for: .chineseAnswer), 23, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.baseFontSize(for: .englishAnswer), 25, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.baseFontSize(for: .englishCaption), 24, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.baseFontSize(for: .chineseCaption), 22, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.baseFontSize(for: .chineseAnswer), 22, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.baseFontSize(for: .englishAnswer), 24, accuracy: 0.0001)
         XCTAssertEqual(DisplayStyle.baseFontSize(for: .label), 15, accuracy: 0.0001)
         XCTAssertEqual(DisplayStyle.baseFontSize(for: .status), 15, accuracy: 0.0001)
     }
@@ -68,10 +68,10 @@ final class DisplayStyleTests: XCTestCase {
     func testScaledFontSizesForFourTextTypes() {
         let scales: [Double] = [0.80, 0.85, 1.0, 1.25, 1.5, 1.6]
         let expected: [DisplayTextRole: [Double]] = [
-            .englishCaption: [24.0, 25.5, 30.0, 37.5, 45.0, 48.0],
-            .chineseCaption: [22.4, 23.8, 28.0, 35.0, 42.0, 44.8],
-            .chineseAnswer: [18.4, 19.55, 23.0, 28.75, 34.5, 36.8],
-            .englishAnswer: [20.0, 21.25, 25.0, 31.25, 37.5, 40.0]
+            .englishCaption: [19.2, 20.4, 24.0, 30.0, 36.0, 38.4],
+            .chineseCaption: [17.6, 18.7, 22.0, 27.5, 33.0, 35.2],
+            .chineseAnswer: [17.6, 18.7, 22.0, 27.5, 33.0, 35.2],
+            .englishAnswer: [19.2, 20.4, 24.0, 30.0, 36.0, 38.4]
         ]
         for (role, values) in expected {
             for (scale, value) in zip(scales, values) {
@@ -97,9 +97,9 @@ final class DisplayStyleTests: XCTestCase {
     }
 
     func testScaledFontSizeClampsOutOfRangeScaleFirst() {
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 10.0), 48.0, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 0.01), 24.0, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: .infinity), 23.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 10.0), 38.4, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 0.01), 19.2, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: .infinity), 22.0, accuracy: 0.0001)
     }
 }
 

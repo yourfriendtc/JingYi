@@ -40,6 +40,49 @@ final class RuntimeTextGuardTests: XCTestCase {
         XCTAssertFalse(RuntimeTextSimilarity.isEcho(captionEnglish: "Mitosis produces two cells.", answerEnglish: ""))
     }
 
+    func testEchoProgressReportsApproximateReadPosition() {
+        let answer = "Mitosis produces two genetically identical body cells, while meiosis produces four gametes with half the chromosome number."
+
+        let prefix = RuntimeTextSimilarity.echoProgress(
+            captionEnglish: "Mitosis produces two genetically identical body cells.",
+            answerEnglish: answer
+        )
+        XCTAssertTrue(prefix.isEcho)
+        XCTAssertGreaterThan(prefix.progress, 0)
+        XCTAssertLessThan(prefix.progress, 0.6)
+        XCTAssertEqual(prefix.totalTokenCount, 17)
+        XCTAssertLessThan(prefix.matchedTokenCount, prefix.totalTokenCount)
+
+        let middle = RuntimeTextSimilarity.echoProgress(
+            captionEnglish: "while meiosis produces four gametes",
+            answerEnglish: answer
+        )
+        XCTAssertTrue(middle.isEcho)
+        XCTAssertGreaterThan(middle.progress, prefix.progress)
+        XCTAssertLessThan(middle.progress, 1.0)
+
+        let full = RuntimeTextSimilarity.echoProgress(captionEnglish: answer, answerEnglish: answer)
+        XCTAssertTrue(full.isEcho)
+        XCTAssertEqual(full.progress, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(full.lastMatchedTokenIndex, full.totalTokenCount - 1)
+        XCTAssertEqual(full.matchedTokenCount, full.totalTokenCount)
+
+        let unrelated = RuntimeTextSimilarity.echoProgress(
+            captionEnglish: "Why does sleep matter for memory?",
+            answerEnglish: answer
+        )
+        XCTAssertFalse(unrelated.isEcho)
+        XCTAssertEqual(unrelated.progress, 0, accuracy: 0.0001)
+        XCTAssertNil(unrelated.lastMatchedTokenIndex)
+
+        let short = RuntimeTextSimilarity.echoProgress(
+            captionEnglish: "Mitosis produces",
+            answerEnglish: answer
+        )
+        XCTAssertFalse(short.isEcho)
+        XCTAssertEqual(short.progress, 0, accuracy: 0.0001)
+    }
+
     func testSimilarityDetectsDuplicateQuestionsButNotDifferentOnes() {
         XCTAssertTrue(RuntimeTextSimilarity.isSimilar(
             "Why does sleep matter for memory?",

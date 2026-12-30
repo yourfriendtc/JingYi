@@ -97,18 +97,18 @@ final class AnswerPresentationTests: XCTestCase {
     }
 
     func testAnswerFontRolesFollowSharedFontScale() {
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 1.0), 30.0, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseCaption, scale: 1.0), 28.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishCaption, scale: 1.0), 24.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseCaption, scale: 1.0), 22.0, accuracy: 0.0001)
 
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 0.85), 19.55, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.0), 23.0, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.25), 28.75, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.5), 34.5, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 0.85), 18.7, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.0), 22.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.25), 27.5, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .chineseAnswer, scale: 1.5), 33.0, accuracy: 0.0001)
 
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 0.85), 21.25, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 1.0), 25.0, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 1.25), 31.25, accuracy: 0.0001)
-        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 1.5), 37.5, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 0.85), 20.4, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 1.0), 24.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 1.25), 30.0, accuracy: 0.0001)
+        XCTAssertEqual(DisplayStyle.scaledFontSize(for: .englishAnswer, scale: 1.5), 36.0, accuracy: 0.0001)
 
         for role in [DisplayTextRole.label, .status] {
             XCTAssertEqual(DisplayStyle.scaledFontSize(for: role, scale: 0.85), 15.0, accuracy: 0.0001, "标签/状态永不低于 15pt")
@@ -117,26 +117,36 @@ final class AnswerPresentationTests: XCTestCase {
         }
     }
 
-    func testFirstPersonFallbackPreservesFactsAndDoesNotDuplicateExistingFirstPerson() {
-        let chineseThirdPerson = "有丝分裂产生两个体细胞。"
-        XCTAssertEqual(
-            AnswerPresentation.firstPersonChinese(chineseThirdPerson),
-            "我认为：有丝分裂产生两个体细胞。"
-        )
-        XCTAssertEqual(AnswerPresentation.firstPersonChinese("我认为有丝分裂产生两个体细胞。"), "我认为有丝分裂产生两个体细胞。")
-        XCTAssertEqual(AnswerPresentation.firstPersonChinese("我的理解是：有丝分裂产生两个体细胞。"), "我的理解是：有丝分裂产生两个体细胞。")
-        XCTAssertEqual(AnswerPresentation.firstPersonChinese(""), "")
-        XCTAssertEqual(AnswerPresentation.firstPersonChinese("   "), "   ")
+    func testMetaOnlyAndEmptyBodiesAreNotVisible() {
+        XCTAssertTrue(AnswerPresentation.isMetaOnly("这个问题是……"))
+        XCTAssertTrue(AnswerPresentation.isMetaOnly("The question asks what ATP is."))
+        XCTAssertTrue(AnswerPresentation.isMetaOnly("Let me think…"))
+        XCTAssertTrue(AnswerPresentation.isMetaOnly("我认为这是个好问题。"))
+        XCTAssertTrue(AnswerPresentation.isMetaOnly("The question asks about mitosis. Let me think."))
+        XCTAssertFalse(AnswerPresentation.isMetaOnly("我认为有丝分裂产生两个体细胞。"))
+        XCTAssertFalse(AnswerPresentation.isMetaOnly("I think mitosis produces two body cells."))
+        XCTAssertFalse(AnswerPresentation.isMetaOnly("The question asks about mitosis. Mitosis produces two body cells."))
 
-        let englishThirdPerson = "Mitosis produces two body cells."
+        XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .completed, chinese: "这个问题是……", english: "The question asks what ATP is.")))
+        XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .completed, chinese: "Let me think…", english: "我认为这是个好问题。")))
+        XCTAssertFalse(AnswerPresentation.isVisible(makeAnswer(status: .completed, chinese: "   ", english: "  ")))
+        XCTAssertTrue(AnswerPresentation.isVisible(makeAnswer(status: .completed, chinese: "   ", english: "Mitosis produces two body cells.")))
+        XCTAssertFalse(AnswerPresentation.hasUsableBody(chinese: "这个问题是……", english: "The question asks what ATP is."))
+        XCTAssertTrue(AnswerPresentation.hasUsableBody(chinese: "有丝分裂产生两个体细胞。", english: ""))
+    }
+
+    func testUsableBodyPreservesTextWithoutAddingFirstPersonPrefix() {
         XCTAssertEqual(
-            AnswerPresentation.firstPersonEnglish(englishThirdPerson),
-            "I think: Mitosis produces two body cells."
+            AnswerPresentation.usableBody("  Mitosis produces two body cells.  "),
+            "Mitosis produces two body cells."
         )
-        XCTAssertEqual(AnswerPresentation.firstPersonEnglish("I think mitosis produces two body cells."), "I think mitosis produces two body cells.")
-        XCTAssertEqual(AnswerPresentation.firstPersonEnglish("My answer is that mitosis produces two body cells."), "My answer is that mitosis produces two body cells.")
-        XCTAssertEqual(AnswerPresentation.firstPersonEnglish(""), "")
-        XCTAssertEqual(AnswerPresentation.firstPersonEnglish("   "), "   ")
-        XCTAssertTrue(AnswerPresentation.firstPersonEnglish(englishThirdPerson).hasSuffix(englishThirdPerson), "兜底不得改动事实内容")
+        XCTAssertEqual(
+            AnswerPresentation.usableBody("有丝分裂产生两个体细胞。"),
+            "有丝分裂产生两个体细胞。"
+        )
+        XCTAssertEqual(AnswerPresentation.usableBody("This is a good question."), "")
+        XCTAssertEqual(AnswerPresentation.usableBody("  "), "")
+        XCTAssertFalse(AnswerPresentation.usableBody("Mitosis produces two body cells.").hasPrefix("I think: "))
+        XCTAssertFalse(AnswerPresentation.usableBody("有丝分裂产生两个体细胞。").hasPrefix("我认为："))
     }
 }

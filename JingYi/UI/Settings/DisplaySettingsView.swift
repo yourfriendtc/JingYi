@@ -63,22 +63,22 @@ struct DisplaySettingsView: View {
                 Section("四类文字实时预览") {
                     previewRow(
                         role: .englishCaption,
-                        title: "英文原文（基准 30pt）",
+                        title: "英文原文（基准 24pt）",
                         sample: "Why does sleep matter for memory?"
                     )
                     previewRow(
                         role: .chineseCaption,
-                        title: "中文翻译（基准 32pt）",
+                        title: "中文翻译（基准 22pt）",
                         sample: "为什么睡眠对记忆很重要？"
                     )
                     previewRow(
                         role: .chineseAnswer,
-                        title: "中文回答（基准 26pt）",
+                        title: "中文回答（基准 22pt）",
                         sample: "睡眠帮助大脑巩固记忆，并稳定情绪。"
                     )
                     previewRow(
                         role: .englishAnswer,
-                        title: "English answer（基准 25pt）",
+                        title: "English answer（基准 24pt）",
                         sample: "Sleep helps the brain consolidate memory and stabilize mood."
                     )
                     labelPreview

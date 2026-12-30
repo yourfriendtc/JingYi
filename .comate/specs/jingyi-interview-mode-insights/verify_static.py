@@ -255,7 +255,7 @@ check(
         "environment.baseURL",
         "environment.promptVersion",
     ))
-    and 'static let promptVersion = "jp-2026-12-29-fp1"' in read(ROOT / "JingYi/AI/AnswerPromptBuilder.swift"),
+    and 'static let promptVersion = "jp-2026-12-30-spoken-direct-v1"' in read(ROOT / "JingYi/AI/AnswerPromptBuilder.swift"),
 )
 
 check(
@@ -413,12 +413,13 @@ check(
 
 # Existing behavior preserved
 check(
-    "existing display/font/layout/exit/first-person/echo features remain in place",
+    "existing display/font/layout/exit/spoken-answer/echo features remain in place",
     "scaledFontSize" in read(ROOT / "JingYi/UI/Display/DisplayStyle.swift")
     and "0.45" in read(ROOT / "JingYi/UI/Display/StageLayout.swift")
     and "StageLayout.captionExtent" in read(ROOT / "JingYi/UI/Runtime/SubtitleStageView.swift")
-    and "firstPersonChinese" in read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift")
-    and "isAnswerEcho" in coordinator
+    and "AnswerPresentation.usableBody" in read(ROOT / "JingYi/UI/Runtime/AIAnswerColumn.swift")
+    and "answerReadProgress" in coordinator
+    and "echoProgress(captionEnglish: english, answerEnglish: current.english)" in coordinator
     and "退出程序" in settings
     and "exitApplication()" in app_model,
 )

@@ -247,7 +247,7 @@ check(
     )),
 )
 check(
-    "DisplayStyle: four text base sizes 30/28/23/25 (CN 2 smaller) and label/status 15",
+    "DisplayStyle: four text base sizes 24/22/22/24 (CN 2 smaller) and label/status 15",
     all(token in style_file for token in (
         "case englishCaption",
         "case chineseCaption",
@@ -255,10 +255,10 @@ check(
         "case englishAnswer",
         "case label",
         "case status",
-        "case .englishCaption: return 30",
-        "case .chineseCaption: return 28",
-        "case .chineseAnswer: return 23",
-        "case .englishAnswer: return 25",
+        "case .englishCaption: return 24",
+        "case .chineseCaption: return 22",
+        "case .chineseAnswer: return 22",
+        "case .englishAnswer: return 24",
         "case .label, .status: return 15",
     )),
 )
@@ -357,7 +357,8 @@ check(
     and "let displaySettings: DisplaySettingsStore" in view_file
     and "let scale = displaySettings.fontScale" in view_file
     and "LiveCaptionColumn(captions: coordinator.visibleCaptions, scale: scale, compact: compact)" in view_file
-    and "AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)" in view_file
+    and "AIAnswerColumn(" in view_file
+    and "readProgress: coordinator.answerReadProgress" in view_file
     and all(token in view_file for token in (
         "DisplayStyle.paper",
         "DisplayStyle.ink",
@@ -378,23 +379,25 @@ check(
         "DisplayStyle.font(for: .status, scale: scale)",
         "AnswerPresentation.sourceLabel",
         "AnswerPresentation.errorText",
-        "AnswerPresentation.firstPersonChinese",
-        "AnswerPresentation.firstPersonEnglish",
+        "AnswerPresentation.usableBody",
+        "AnswerSegmenter.sentences",
     )),
 )
 check(
-    "runtime stage/columns have no hardcoded 30/32/26/25 sizes and keep wrap / no truncation / caption auto-scroll / answer manual-only scroll",
+    "runtime stage/columns have no hardcoded 30/32/26/25 sizes and keep wrap / no truncation / caption auto-scroll / answer progress scroll",
     all(token not in text for text in (view_file, caption_file, answer_file) for token in ("size: 30", "size: 32", "size: 26", "size: 25"))
     and "lineLimit" not in view_file
     and "lineLimit" not in caption_file
-    and answer_file.count("lineLimit") == 1
-    and ".lineLimit(1)" in answer_file
+    and "lineLimit" not in answer_file
     and ".scrollDisabled(true)" in caption_file
     and ".scrollDisabled" not in answer_file
     and ".onChange(of: scale)" in caption_file
-    and ".onChange" not in answer_file
+    and ".onChange(of: readProgress?.echo.progress)" in answer_file
     and "ScrollView(.vertical, showsIndicators: true)" in answer_file
-    and "ScrollViewReader" not in answer_file
+    and "ScrollViewReader" in answer_file
+    and "AnswerAutoScrollPlan.action(" in answer_file
+    and "proxy.scrollTo(\"answer-en-\\(index)\", anchor: .center)" in answer_file
+    and "DragGesture(minimumDistance: 8)" in answer_file
     and "scrollToBottom" not in answer_file
     and caption_file.count("fixedSize(horizontal: false, vertical: true)") >= 3
     and answer_file.count("fixedSize(horizontal: false, vertical: true)") >= 4

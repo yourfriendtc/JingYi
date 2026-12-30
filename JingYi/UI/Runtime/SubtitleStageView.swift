@@ -133,7 +133,12 @@ struct SubtitleStageView: View {
                 Rectangle()
                     .fill(DisplayStyle.ink.opacity(0.08))
                     .frame(width: 1)
-                AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)
+                AIAnswerColumn(
+                    answers: coordinator.visibleAnswers,
+                    scale: scale,
+                    compact: compact,
+                    readProgress: coordinator.answerReadProgress
+                )
                     .frame(maxWidth: .infinity)
             }
         case .stacked:
@@ -143,7 +148,12 @@ struct SubtitleStageView: View {
                 Rectangle()
                     .fill(DisplayStyle.ink.opacity(0.08))
                     .frame(height: 1)
-                AIAnswerColumn(answers: coordinator.visibleAnswers, scale: scale, compact: compact)
+                AIAnswerColumn(
+                    answers: coordinator.visibleAnswers,
+                    scale: scale,
+                    compact: compact,
+                    readProgress: coordinator.answerReadProgress
+                )
                     .frame(maxHeight: .infinity)
             }
         }

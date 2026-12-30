@@ -104,6 +104,11 @@ final class AnswerPipeline {
 
     /// 同步入队：创建 `.queued` AIAnswer、入队、裁剪旧 statement、按需启动 worker。不等待 LLM。
     func enqueue(_ job: AnswerJob) {
+        // 问题原文为空：静默忽略，不调用 LLM，也不显示任何“没听清问题”之类的回答。
+        let targetEnglish = job.targetEnglish.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetChinese = job.targetChinese.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !(targetEnglish.isEmpty && targetChinese.isEmpty) else { return }
+
         if interviewMode, job.kind == .question {
             preemptForNewQuestion()
         }
@@ -223,19 +228,24 @@ final class AnswerPipeline {
             cacheKey = nil
         }
         if let key = cacheKey, let cached = answerCache.get(key) {
-            guard isActive(job.id, generation: generation) else { return }
-            if var context = metricContexts[job.id] {
-                context.answerCacheHit = true
-                metricContexts[job.id] = context
+            let usableChinese = AnswerPresentation.usableBody(cached.chinese)
+            let usableEnglish = AnswerPresentation.usableBody(cached.english)
+            if !usableChinese.isEmpty || !usableEnglish.isEmpty {
+                guard isActive(job.id, generation: generation) else { return }
+                if var context = metricContexts[job.id] {
+                    context.answerCacheHit = true
+                    metricContexts[job.id] = context
+                }
+                let parsed = ParsedAnswer(
+                    mode: cached.mode,
+                    sourceTitles: cached.sourceTitles,
+                    chinese: usableChinese,
+                    english: usableEnglish
+                )
+                applyFinal(parsed, to: job.id, forceReplace: true)
+                return
             }
-            let parsed = ParsedAnswer(
-                mode: cached.mode,
-                sourceTitles: cached.sourceTitles,
-                chinese: cached.chinese,
-                english: cached.english
-            )
-            applyFinal(parsed, to: job.id, forceReplace: true)
-            return
+            // 旧缓存为空/元回答：视为 miss，继续走真实请求。
         }
 
         let retrievalStart = now()
@@ -303,17 +313,22 @@ final class AnswerPipeline {
                 guard isActive(job.id, generation: generation) else { return }
                 if Task.isCancelled { throw LLMClientError.cancelled }
                 let final = parser.finish(validSourceIDs: validSourceIDs, titles: titles)
-                guard !final.chinese.isEmpty || !final.english.isEmpty else {
+                let usableChinese = AnswerPresentation.usableBody(final.chinese)
+                let usableEnglish = AnswerPresentation.usableBody(final.english)
+                guard !usableChinese.isEmpty || !usableEnglish.isEmpty else {
                     throw LLMClientError.emptyResponse
                 }
                 guard isActive(job.id, generation: generation) else { return }
-                applyFinal(final, to: job.id)
+                var sanitized = final
+                sanitized.chinese = usableChinese
+                sanitized.english = usableEnglish
+                applyFinal(sanitized, to: job.id)
                 if let key = cacheKey {
                     answerCache.set(key, value: CachedAnswer(
-                        chinese: final.chinese,
-                        english: final.english,
-                        mode: final.mode,
-                        sourceTitles: final.sourceTitles
+                        chinese: usableChinese,
+                        english: usableEnglish,
+                        mode: sanitized.mode,
+                        sourceTitles: sanitized.sourceTitles
                     ))
                 }
                 return
@@ -383,8 +398,8 @@ final class AnswerPipeline {
 
     private func applyFinal(_ parsed: ParsedAnswer, to id: UUID, forceReplace: Bool = false) {
         guard let index = answerIndex(for: id) else { return }
-        answers[index].chinese = parsed.chinese
-        answers[index].english = parsed.english
+        answers[index].chinese = AnswerPresentation.usableBody(parsed.chinese)
+        answers[index].english = AnswerPresentation.usableBody(parsed.english)
         answers[index].mode = parsed.mode
         answers[index].sourceTitles = parsed.sourceTitles
         answers[index].status = .completed

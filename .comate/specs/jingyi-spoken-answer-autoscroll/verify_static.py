@@ -467,7 +467,7 @@ check(
         "RuntimeTextSimilarity.echoProgress(captionEnglish: english, answerEnglish: current.english)",
         "if let echo = answerEcho(for: snapshot.english) {",
         "updateAnswerReadProgress(answerID: echo.answerID, echo: echo.echo)",
-        "if let index = captions.firstIndex(where: { $0.id == snapshot.id }),",
+        "private func removeCaption(withID id: UUID)",
         "captions.remove(at: index)",
         "if let existing = answerReadProgress,",
         "existing.answerID == answerID,",

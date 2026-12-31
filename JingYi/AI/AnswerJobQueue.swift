@@ -77,4 +77,11 @@ struct AnswerJobQueue: Sendable {
         pending.removeAll { $0.kind == .statement }
         return statements
     }
+
+    /// 取出满足条件的未开始任务（回声触发取消）。
+    mutating func removePending(where predicate: (AnswerJob) -> Bool) -> [AnswerJob] {
+        let removed = pending.filter(predicate)
+        pending.removeAll(where: predicate)
+        return removed
+    }
 }

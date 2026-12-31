@@ -83,6 +83,20 @@ enum AnswerScrollAction: Equatable, Sendable {
     case scrollToSegment(Int)
 }
 
+/// 手动滚动判定（纯逻辑）：系统微小触摸/横向滑动不应误判为手动滚动。
+enum AnswerManualScrollDetector {
+    static let minimumVerticalTranslation: Double = 16
+    static let horizontalDominanceRatio: Double = 1.5
+
+    static func isManualScroll(horizontalTranslation: Double, verticalTranslation: Double) -> Bool {
+        guard horizontalTranslation.isFinite, verticalTranslation.isFinite else { return false }
+        let vertical = abs(verticalTranslation)
+        let horizontal = abs(horizontalTranslation)
+        guard vertical >= minimumVerticalTranslation else { return false }
+        return vertical >= horizontal * horizontalDominanceRatio
+    }
+}
+
 /// 当前展示最终答案的朗读进度；answerID 用于确认进度属于当前答案。
 struct AnswerReadProgress: Equatable, Sendable {
     let answerID: UUID

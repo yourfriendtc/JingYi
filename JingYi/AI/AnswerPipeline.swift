@@ -180,6 +180,41 @@ final class AnswerPipeline {
         pausedErrorMessage = nil
     }
 
+    /// 取消由回声触发的未完成回答（pending 与当前 queued/streaming），不触碰已展示的 completed 最终答案。
+    @discardableResult
+    func cancelEchoTriggeredJobs(against answer: AIAnswer, since: Date) -> Int {
+        guard !answer.english.isEmpty else { return 0 }
+        var cancelled = 0
+        let removed = queue.removePending { job in
+            job.createdAt >= since &&
+            RuntimeTextSimilarity.readingEchoProgress(
+                captionEnglish: job.targetEnglish,
+                answerEnglish: answer.english
+            ).isEcho
+        }
+        for job in removed {
+            markCancelled(job.id)
+            cancelled += 1
+        }
+        if let runningID = runningJobID,
+           let index = answerIndex(for: runningID),
+           answers[index].createdAt >= since,
+           answers[index].status == .queued || answers[index].status == .streaming,
+           RuntimeTextSimilarity.readingEchoProgress(
+               captionEnglish: answers[index].targetEnglish,
+               answerEnglish: answer.english
+           ).isEcho {
+            workerGeneration &+= 1
+            workerTask?.cancel()
+            workerTask = nil
+            markCancelled(runningID)
+            runningJobID = nil
+            cancelled += 1
+            startWorkerIfNeeded()
+        }
+        return cancelled
+    }
+
     // MARK: - Worker
 
     private func startWorkerIfNeeded() {

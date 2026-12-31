@@ -100,6 +100,43 @@ final class RuntimeTextGuardTests: XCTestCase {
         XCTAssertFalse(RuntimeTextSimilarity.isSimilar("", "What is mitosis?"))
     }
 
+    func testReadingEchoAcceptsShortPrefixAndSingleMisreadWord() {
+        let answer = "I have found that mitosis produces two genetically identical body cells."
+
+        let short = RuntimeTextSimilarity.readingEchoProgress(
+            captionEnglish: "I have",
+            answerEnglish: answer
+        )
+        XCTAssertTrue(short.isEcho)
+        XCTAssertGreaterThan(short.progress, 0)
+        XCTAssertLessThan(short.progress, 0.5)
+        XCTAssertEqual(short.lastMatchedTokenIndex, 1)
+        XCTAssertFalse(RuntimeTextSimilarity.isEcho(captionEnglish: "I have", answerEnglish: answer))
+
+        let misread = RuntimeTextSimilarity.readingEchoProgress(
+            captionEnglish: "mitosis produces two genetic",
+            answerEnglish: answer
+        )
+        XCTAssertTrue(misread.isEcho)
+        XCTAssertGreaterThan(misread.progress, short.progress)
+        XCTAssertFalse(RuntimeTextSimilarity.isEcho(
+            captionEnglish: "mitosis produces two genetic",
+            answerEnglish: answer
+        ))
+    }
+
+    func testReadingEchoRejectsUnrelatedAndTooShortText() {
+        let answer = "I have found that mitosis produces two genetically identical body cells."
+        XCTAssertFalse(RuntimeTextSimilarity.isReadingEcho(
+            captionEnglish: "Why does sleep matter for memory?",
+            answerEnglish: answer
+        ))
+        XCTAssertFalse(RuntimeTextSimilarity.isReadingEcho(captionEnglish: "I", answerEnglish: answer))
+        XCTAssertFalse(RuntimeTextSimilarity.isReadingEcho(captionEnglish: "OK", answerEnglish: answer))
+        XCTAssertFalse(RuntimeTextSimilarity.isReadingEcho(captionEnglish: "", answerEnglish: answer))
+        XCTAssertFalse(RuntimeTextSimilarity.isReadingEcho(captionEnglish: "I have", answerEnglish: ""))
+    }
+
     func testSignificantlyDifferentAnswers() {
         XCTAssertFalse(RuntimeTextSimilarity.isSignificantlyDifferent(
             currentEnglish: "Cells divide to grow and repair tissues.",

@@ -70,6 +70,9 @@ enum RuntimeTextSimilarity {
     static let echoContainmentRatio = 0.8
     static let overlapThreshold = 0.8
     static let jaccardThreshold = 0.75
+    /// 朗读状态下的低阈值回声：允许更短的连续/近似片段（如 "I have"）。
+    static let minimumReadingEchoTokenCount = 2
+    static let minimumReadingEchoNormalizedLength = 4
 
     static func isSimilar(_ lhs: String, _ rhs: String) -> Bool {
         isSimilarNormalized(RuntimeTextNormalizer.normalize(lhs), RuntimeTextNormalizer.normalize(rhs))
@@ -95,6 +98,96 @@ enum RuntimeTextSimilarity {
     /// 识别到的英文是否在复述当前最终答案（相等或主要内容包含于答案）。
     static func isEcho(captionEnglish: String, answerEnglish: String) -> Bool {
         echoProgress(captionEnglish: captionEnglish, answerEnglish: answerEnglish).isEcho
+    }
+
+    /// 朗读状态下是否属于当前答案的连续/近似片段（先做强回声判定，再降阈值近似匹配）。
+    static func isReadingEcho(captionEnglish: String, answerEnglish: String) -> Bool {
+        readingEchoProgress(captionEnglish: captionEnglish, answerEnglish: answerEnglish).isEcho
+    }
+
+    /// 朗读状态低阈值回声：短片段（≥2 tokens / ≥4 字符）在答案 tokens 上做连续/近似窗口匹配，
+    /// 允许少量识错词；命中后返回对齐的进度位置。先调用强 `echoProgress` 保持原行为。
+    static func readingEchoProgress(captionEnglish: String, answerEnglish: String) -> AnswerEchoProgress {
+        let strong = echoProgress(captionEnglish: captionEnglish, answerEnglish: answerEnglish)
+        if strong.isEcho { return strong }
+
+        let caption = RuntimeTextNormalizer.normalize(captionEnglish)
+        let answer = RuntimeTextNormalizer.normalize(answerEnglish)
+        let answerTokens = RuntimeTextNormalizer.tokens(answer)
+        let total = answerTokens.count
+        let miss = AnswerEchoProgress(
+            isEcho: false,
+            matchedTokenCount: 0,
+            lastMatchedTokenIndex: nil,
+            totalTokenCount: total,
+            progress: 0
+        )
+        guard !caption.isEmpty, !answer.isEmpty, total > 0 else { return miss }
+        let captionTokens = RuntimeTextNormalizer.tokens(caption)
+        guard captionTokens.count >= minimumReadingEchoTokenCount,
+              caption.count >= minimumReadingEchoNormalizedLength else {
+            return miss
+        }
+
+        let maxMismatch = readingEchoMaximumMismatch(for: captionTokens.count)
+        var best: (distance: Int, endIndex: Int)?
+        let minWindow = max(1, captionTokens.count - 1)
+        let maxWindow = min(total, captionTokens.count + 1)
+        guard minWindow <= maxWindow else { return miss }
+
+        for windowLength in minWindow...maxWindow {
+            let maxStart = total - windowLength
+            guard maxStart >= 0 else { continue }
+            for start in 0...maxStart {
+                let window = Array(answerTokens[start..<(start + windowLength)])
+                let distance = tokenEditDistance(captionTokens, window, limit: maxMismatch)
+                guard distance <= maxMismatch else { continue }
+                let endIndex = start + windowLength - 1
+                let isBetter: Bool
+                if let best {
+                    isBetter = distance < best.distance || (distance == best.distance && endIndex > best.endIndex)
+                } else {
+                    isBetter = true
+                }
+                if isBetter {
+                    best = (distance, endIndex)
+                }
+            }
+        }
+
+        guard let best else { return miss }
+        let matched = max(1, captionTokens.count - best.distance)
+        let progress = min(1, max(0, Double(best.endIndex + 1) / Double(total)))
+        return AnswerEchoProgress(
+            isEcho: true,
+            matchedTokenCount: matched,
+            lastMatchedTokenIndex: best.endIndex,
+            totalTokenCount: total,
+            progress: progress
+        )
+    }
+
+    private static func readingEchoMaximumMismatch(for tokenCount: Int) -> Int {
+        if tokenCount < 4 { return 0 }
+        return min(2, max(1, tokenCount / 4))
+    }
+
+    /// token 级 Levenshtein 编辑距离；`limit` 仅用于调用方过滤，不影响最终距离。
+    private static func tokenEditDistance(_ lhs: [String], _ rhs: [String], limit: Int) -> Int {
+        _ = limit
+        guard !lhs.isEmpty else { return rhs.count }
+        guard !rhs.isEmpty else { return lhs.count }
+        var previous = Array(0...rhs.count)
+        var current = [Int](repeating: 0, count: rhs.count + 1)
+        for i in 1...lhs.count {
+            current[0] = i
+            for j in 1...rhs.count {
+                let cost = lhs[i - 1] == rhs[j - 1] ? 0 : 1
+                current[j] = min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost)
+            }
+            previous = current
+        }
+        return previous[rhs.count]
     }
 
     /// 规范化词级匹配：保留原有回声判定，并对命中结果做保序 LCS 对齐以估算已读到的答案词位置。

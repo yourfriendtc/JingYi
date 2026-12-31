@@ -47,6 +47,29 @@ final class ParagraphAggregator {
         }
     }
 
+    /// 接收协调器合并后的完整问句：强制按 question 处理（不再依赖二次问句判定）。
+    func ingestMergedQuestion(_ segment: CaptionSegment) {
+        guard segment.isFinal else { return }
+        guard !seenFinalIDs.contains(segment.id) else { return }
+        seenFinalIDs.insert(segment.id)
+        finalHistory.append(segment)
+        if finalHistory.count > maxHistoryCount {
+            finalHistory.removeFirst(finalHistory.count - maxHistoryCount)
+        }
+        emitQuestion(segment)
+    }
+
+    /// 丢弃已短暂进入 pending / finalHistory 的回声片段，避免生成回答或污染上下文。
+    func discardEchoSegments(where predicate: (CaptionSegment) -> Bool) {
+        guard !pending.isEmpty || !finalHistory.isEmpty else { return }
+        pending.removeAll(where: predicate)
+        if pending.isEmpty {
+            pendingStartedAt = nil
+            cancelFlushTimer()
+        }
+        finalHistory.removeAll(where: predicate)
+    }
+
     /// 切后台：取消计时器、丢弃未提交 pending，不补发旧回答。
     func suspend() {
         cancelFlushTimer()

@@ -9,6 +9,15 @@ import Observation
 @Observable
 final class AutoSessionCoordinator {
     static let questionDedupWindow: TimeInterval = 60
+    /// 朗读状态在约 2.0 秒无回声后退出（位于 1.5–2.5 秒）。
+    static let readingStateTimeout: TimeInterval = 2.0
+
+    private struct PendingQuestion {
+        let logicalCaptionID: UUID
+        var english: String
+        var chinese: String
+        let createdAt: Date
+    }
 
     @ObservationIgnored private let engine: SpeechTranslationEngine
     let pipeline: AnswerPipeline
@@ -22,11 +31,18 @@ final class AutoSessionCoordinator {
     private(set) var captions: [CaptionSegment] = []
     /// 当前展示最终答案的英文朗读进度（由答案回声匹配驱动）；新答案替换后清空。
     private(set) var answerReadProgress: AnswerReadProgress?
+    /// 正在朗读当前最终答案：一次强回声命中后进入，低阈值过滤连续/近似片段。
+    private(set) var isReadingAnswer: Bool = false
     private(set) var connectionState: EngineConnectionState = .idle
     private(set) var audioNotice: String?
     private(set) var isRunning = false
     private(set) var isSuspended = false
     let isDemo: Bool
+
+    @ObservationIgnored private var pendingQuestion: PendingQuestion?
+    @ObservationIgnored private var questionCompletionToken: UUID?
+    @ObservationIgnored private var readingAnswerID: UUID?
+    @ObservationIgnored private var readingExitToken: UUID?
 
     init(
         engine: SpeechTranslationEngine,
@@ -116,6 +132,8 @@ final class AutoSessionCoordinator {
         audioNotice = nil
         captions.removeAll()
         answerReadProgress = nil
+        clearPendingQuestion()
+        exitReadingState()
         aggregator.reset()
         pipeline.reset()
         recentAnsweredQuestions.removeAll()
@@ -133,6 +151,8 @@ final class AutoSessionCoordinator {
         isRunning = false
         isSuspended = false
         audioNotice = nil
+        clearPendingQuestion()
+        exitReadingState()
         await engine.disconnect()
         eventTask?.cancel()
         eventTask = nil
@@ -144,6 +164,8 @@ final class AutoSessionCoordinator {
     func suspendForBackground() async {
         guard isRunning, !isSuspended else { return }
         isSuspended = true
+        clearPendingQuestion()
+        exitReadingState()
         aggregator.suspend()
         pipeline.cancelAllForSuspend()
         await engine.finish()
@@ -166,6 +188,8 @@ final class AutoSessionCoordinator {
         captions.removeAll()
         audioNotice = nil
         answerReadProgress = nil
+        clearPendingQuestion()
+        exitReadingState()
         aggregator.reset()
         pipeline.reset()
         recentAnsweredQuestions.removeAll()
@@ -202,12 +226,45 @@ final class AutoSessionCoordinator {
     private func ingest(_ snapshot: CaptionSnapshot) {
         if let echo = answerEcho(for: snapshot.english) {
             updateAnswerReadProgress(answerID: echo.answerID, echo: echo.echo)
-            if let index = captions.firstIndex(where: { $0.id == snapshot.id }),
-               !captions[index].isFinal {
-                captions.remove(at: index)
-            }
+            handleAnswerEcho(echo, snapshot: snapshot)
             return
         }
+        if isReadingAnswer {
+            if pipeline.currentFinalAnswer == nil {
+                exitReadingState()
+            } else if snapshot.isFinal, isClearlyUnrelatedQuestion(snapshot) {
+                exitReadingState()
+            }
+        }
+
+        if let pending = pendingQuestion {
+            let relation = QuestionFragmentMergePolicy.relation(
+                existingEnglish: pending.english,
+                existingChinese: pending.chinese,
+                newEnglish: snapshot.english,
+                newChinese: snapshot.chinese
+            )
+            if snapshot.isFinal {
+                if relation == .duplicate {
+                    removeCaptionIfNeeded(for: snapshot.id, keeping: pending.logicalCaptionID)
+                    return
+                }
+                if relation == .revision || !QuestionFragmentMergePolicy.isClearlyUnrelatedNextSentence(
+                    pendingEnglish: pending.english,
+                    pendingChinese: pending.chinese,
+                    newEnglish: snapshot.english,
+                    newChinese: snapshot.chinese
+                ) {
+                    mergeIntoPendingQuestion(snapshot)
+                    return
+                }
+                flushPendingQuestion()
+            } else if relation == .duplicate {
+                removeCaptionIfNeeded(for: snapshot.id, keeping: pending.logicalCaptionID)
+                return
+            }
+        }
+
         if let index = captions.firstIndex(where: { $0.id == snapshot.id }) {
             // isFinal == true 的快照稳定后不可再被更新，也不重复 ingest。
             guard !captions[index].isFinal else { return }
@@ -216,7 +273,7 @@ final class AutoSessionCoordinator {
             captions[index].isFinal = snapshot.isFinal
             captions[index].updatedAt = Date()
             if snapshot.isFinal {
-                aggregator.ingest(captions[index])
+                processFinalSegment(captions[index])
             }
         } else {
             let now = Date()
@@ -233,9 +290,111 @@ final class AutoSessionCoordinator {
                 captions.removeFirst(captions.count - maxStoredCaptions)
             }
             if snapshot.isFinal {
-                aggregator.ingest(segment)
+                processFinalSegment(segment)
             }
         }
+    }
+
+    // MARK: - Question merge buffer
+
+    private func processFinalSegment(_ segment: CaptionSegment) {
+        let english = segment.english.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chinese = segment.chinese.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !(english.isEmpty && chinese.isEmpty) else { return }
+        if QuestionDetector.isQuestion(english: english, chinese: chinese) {
+            pendingQuestion = PendingQuestion(
+                logicalCaptionID: segment.id,
+                english: english,
+                chinese: chinese,
+                createdAt: Date()
+            )
+            if QuestionFragmentMergePolicy.endsWithQuestionMark(english: english, chinese: chinese) {
+                flushPendingQuestion()
+            } else {
+                scheduleQuestionCompletionTimer()
+            }
+            return
+        }
+        aggregator.ingest(segment)
+    }
+
+    private func mergeIntoPendingQuestion(_ snapshot: CaptionSnapshot) {
+        guard var pending = pendingQuestion else { return }
+        let merged = QuestionFragmentMergePolicy.merge(
+            existingEnglish: pending.english,
+            existingChinese: pending.chinese,
+            newEnglish: snapshot.english,
+            newChinese: snapshot.chinese
+        )
+        pending.english = merged.english
+        pending.chinese = merged.chinese
+        pendingQuestion = pending
+        if snapshot.id != pending.logicalCaptionID {
+            removeCaptionIfNeeded(for: snapshot.id, keeping: pending.logicalCaptionID)
+        }
+        if let index = captions.firstIndex(where: { $0.id == pending.logicalCaptionID }) {
+            captions[index].english = merged.english
+            captions[index].chinese = merged.chinese
+            captions[index].isFinal = true
+            captions[index].updatedAt = Date()
+        }
+        if QuestionFragmentMergePolicy.endsWithQuestionMark(english: merged.english, chinese: merged.chinese) {
+            flushPendingQuestion()
+        } else {
+            scheduleQuestionCompletionTimer()
+        }
+    }
+
+    private func removeCaptionIfNeeded(for id: UUID, keeping logicalID: UUID) {
+        guard id != logicalID else { return }
+        if let index = captions.firstIndex(where: { $0.id == id }) {
+            captions.remove(at: index)
+        }
+    }
+
+    private func flushPendingQuestion() {
+        cancelQuestionCompletionTimer()
+        guard let pending = pendingQuestion else { return }
+        pendingQuestion = nil
+        let english = pending.english.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chinese = pending.chinese.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !(english.isEmpty && chinese.isEmpty) else { return }
+        let now = Date()
+        if let index = captions.firstIndex(where: { $0.id == pending.logicalCaptionID }) {
+            captions[index].english = english
+            captions[index].chinese = chinese
+            captions[index].isFinal = true
+            captions[index].updatedAt = now
+        }
+        let segment = CaptionSegment(
+            id: pending.logicalCaptionID,
+            english: english,
+            chinese: chinese,
+            isFinal: true,
+            createdAt: pending.createdAt,
+            updatedAt: now
+        )
+        aggregator.ingestMergedQuestion(segment)
+    }
+
+    private func scheduleQuestionCompletionTimer() {
+        cancelQuestionCompletionTimer()
+        questionCompletionToken = scheduler.schedule(
+            after: QuestionFragmentMergePolicy.completionDelay
+        ) { [weak self] in
+            self?.flushPendingQuestion()
+        }
+    }
+
+    private func cancelQuestionCompletionTimer() {
+        guard let token = questionCompletionToken else { return }
+        scheduler.cancel(token)
+        questionCompletionToken = nil
+    }
+
+    private func clearPendingQuestion() {
+        cancelQuestionCompletionTimer()
+        pendingQuestion = nil
     }
 
     /// ParagraphAggregator 回调：同步解析 context 并入队（不 await LLM）。
@@ -268,9 +427,84 @@ final class AutoSessionCoordinator {
 
     private func answerEcho(for english: String) -> AnswerEchoHit? {
         guard let current = pipeline.currentFinalAnswer, !current.english.isEmpty else { return nil }
-        let echo = RuntimeTextSimilarity.echoProgress(captionEnglish: english, answerEnglish: current.english)
+        let echo: AnswerEchoProgress
+        if isReadingAnswer, readingAnswerID == current.id {
+            echo = RuntimeTextSimilarity.readingEchoProgress(captionEnglish: english, answerEnglish: current.english)
+        } else {
+            echo = RuntimeTextSimilarity.echoProgress(captionEnglish: english, answerEnglish: current.english)
+        }
         guard echo.isEcho else { return nil }
         return AnswerEchoHit(answerID: current.id, echo: echo)
+    }
+
+    private func handleAnswerEcho(_ hit: AnswerEchoHit, snapshot: CaptionSnapshot) {
+        enterReadingState(answerID: hit.answerID)
+        removeCaption(withID: snapshot.id)
+        cleanupEchoArtifacts(against: hit.answerID)
+    }
+
+    private func removeCaption(withID id: UUID) {
+        if let index = captions.firstIndex(where: { $0.id == id }) {
+            captions.remove(at: index)
+        }
+    }
+
+    private func enterReadingState(answerID: UUID) {
+        readingAnswerID = answerID
+        isReadingAnswer = true
+        if let token = readingExitToken {
+            scheduler.cancel(token)
+        }
+        readingExitToken = scheduler.schedule(after: Self.readingStateTimeout) { [weak self] in
+            self?.exitReadingState()
+        }
+    }
+
+    private func exitReadingState() {
+        if let token = readingExitToken {
+            scheduler.cancel(token)
+        }
+        readingExitToken = nil
+        readingAnswerID = nil
+        isReadingAnswer = false
+    }
+
+    private func cleanupEchoArtifacts(against answerID: UUID) {
+        guard let current = pipeline.currentFinalAnswer, current.id == answerID else { return }
+        let since = current.completedAt ?? current.createdAt
+        let echoCaptionIDs = captions.filter { segment in
+            guard segment.createdAt >= since else { return false }
+            return RuntimeTextSimilarity.readingEchoProgress(
+                captionEnglish: segment.english,
+                answerEnglish: current.english
+            ).isEcho
+        }.map(\.id)
+        if !echoCaptionIDs.isEmpty {
+            captions.removeAll { echoCaptionIDs.contains($0.id) }
+        }
+        aggregator.discardEchoSegments { segment in
+            guard segment.createdAt >= since else { return false }
+            return RuntimeTextSimilarity.readingEchoProgress(
+                captionEnglish: segment.english,
+                answerEnglish: current.english
+            ).isEcho
+        }
+        if let pending = pendingQuestion,
+           pending.createdAt >= since,
+           RuntimeTextSimilarity.readingEchoProgress(
+               captionEnglish: pending.english,
+               answerEnglish: current.english
+           ).isEcho {
+            clearPendingQuestion()
+        }
+        pipeline.cancelEchoTriggeredJobs(against: current, since: since)
+    }
+
+    private func isClearlyUnrelatedQuestion(_ snapshot: CaptionSnapshot) -> Bool {
+        let english = snapshot.english.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chinese = snapshot.chinese.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !(english.isEmpty && chinese.isEmpty) else { return false }
+        return QuestionDetector.isQuestion(english: english, chinese: chinese)
     }
 
     private func updateAnswerReadProgress(answerID: UUID, echo: AnswerEchoProgress) {
@@ -286,6 +520,7 @@ final class AutoSessionCoordinator {
     private func resetAnswerReadProgressIfNeeded(completedAnswerID: UUID) {
         guard pipeline.currentFinalAnswer?.id == completedAnswerID else { return }
         answerReadProgress = nil
+        exitReadingState()
     }
 
     private func isDuplicateQuestion(_ english: String) -> Bool {

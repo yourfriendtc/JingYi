@@ -895,4 +895,445 @@ final class AutoSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[2].id])
         XCTAssertEqual(coordinator.visibleAnswers.first?.english, "New answer")
     }
+
+    // MARK: - Question fragment merge buffer
+
+    func testQuestionFragmentsMergeIntoSingleCaptionAndEnqueueOnce() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [generalScript(zh: "回答", en: "Answer")])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Can you explain the difference",
+            chinese: "你能解释一下区别",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertTrue(coordinator.answers.isEmpty)
+        XCTAssertEqual(scheduler.scheduledDelays.last ?? -1, 0.8, accuracy: 0.0001)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "between mitosis and meiosis",
+            chinese: "有丝分裂和减数分裂",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1, "续接片段原地更新同一张逻辑字幕")
+        XCTAssertEqual(coordinator.captions[0].english, "Can you explain the difference between mitosis and meiosis")
+        XCTAssertEqual(coordinator.captions[0].chinese, "你能解释一下区别有丝分裂和减数分裂")
+        XCTAssertTrue(coordinator.answers.isEmpty)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "and how it affects genetic diversity",
+            chinese: "以及它如何影响遗传多样性",
+            isFinal: true
+        )))
+        let mergedEnglish = "Can you explain the difference between mitosis and meiosis and how it affects genetic diversity"
+        let mergedChinese = "你能解释一下区别有丝分裂和减数分裂以及它如何影响遗传多样性"
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.captions[0].english, mergedEnglish)
+        XCTAssertEqual(coordinator.captions[0].chinese, mergedChinese)
+        XCTAssertTrue(coordinator.answers.isEmpty, "未出现问号时等待约 0.8 秒静默")
+
+        scheduler.advance(by: 0.8)
+        XCTAssertEqual(coordinator.answers.count, 1, "合并后只入队一次")
+        XCTAssertEqual(coordinator.answers[0].kind, .question)
+        XCTAssertEqual(coordinator.answers[0].targetEnglish, mergedEnglish)
+        XCTAssertEqual(coordinator.answers[0].targetChinese, mergedChinese)
+
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(client.requestCount, 1)
+        let userMessage = client.requests[0][1].content
+        XCTAssertTrue(userMessage.contains(mergedEnglish))
+        XCTAssertTrue(userMessage.contains(mergedChinese))
+    }
+
+    func testQuestionWithQuestionMarkCompletesImmediatelyOnce() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [generalScript(zh: "回答", en: "Answer")])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+        let snapshot = CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "为什么睡眠对记忆很重要？",
+            isFinal: true
+        )
+
+        coordinator.handle(.caption(snapshot))
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(coordinator.answers[0].status, .queued)
+        XCTAssertEqual(coordinator.answers[0].targetEnglish, "Why does sleep matter for memory?")
+        XCTAssertEqual(scheduler.pendingCount, 0, "问号问句不等待 0.8 秒")
+
+        coordinator.handle(.caption(snapshot))
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.answers.count, 1)
+
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(client.requestCount, 1)
+    }
+
+    func testConsecutiveDifferentQuestionsAreNotMerged() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(zh: "回答一", en: "Answer one"),
+            generalScript(zh: "回答二", en: "Answer two")
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Can you explain mitosis",
+            chinese: "你能解释有丝分裂",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertTrue(coordinator.answers.isEmpty)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "How do cells repair DNA damage?",
+            chinese: "细胞如何修复 DNA 损伤？",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 2, "两个不同问句各自一张字幕卡")
+        XCTAssertEqual(coordinator.captions[0].english, "Can you explain mitosis")
+        XCTAssertEqual(coordinator.captions[1].english, "How do cells repair DNA damage?")
+        XCTAssertEqual(coordinator.answers.count, 2)
+        XCTAssertEqual(coordinator.answers[0].targetEnglish, "Can you explain mitosis")
+        XCTAssertEqual(coordinator.answers[1].targetEnglish, "How do cells repair DNA damage?")
+
+        await waitUntilCondition {
+            coordinator.answers.count == 2 &&
+            coordinator.answers.allSatisfy { $0.status == .completed }
+        }
+        XCTAssertEqual(client.requestCount, 2)
+    }
+
+    func testDuplicateQuestionSnapshotDoesNotRepeatDisplay() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [generalScript(zh: "回答", en: "Answer")])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        let first = CaptionSnapshot(
+            id: UUID(),
+            english: "Can you explain the difference",
+            chinese: "你能解释一下区别",
+            isFinal: true
+        )
+        coordinator.handle(.caption(first))
+        XCTAssertEqual(coordinator.captions.count, 1)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Can you explain the difference",
+            chinese: "你能解释一下区别",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1, "重复快照不新增字幕卡片")
+        XCTAssertEqual(coordinator.captions[0].english, "Can you explain the difference")
+
+        coordinator.handle(.caption(first))
+        XCTAssertEqual(coordinator.captions.count, 1)
+
+        let revisedEnglish = "Can you explain the difference between mitosis and meiosis?"
+        let revisedChinese = "你能解释一下区别有丝分裂和减数分裂吗？"
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: revisedEnglish,
+            chinese: revisedChinese,
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(coordinator.captions[0].english, revisedEnglish)
+        XCTAssertEqual(coordinator.captions[0].chinese, revisedChinese)
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(coordinator.answers[0].targetEnglish, revisedEnglish)
+        XCTAssertEqual(coordinator.answers[0].targetChinese, revisedChinese)
+        XCTAssertFalse(coordinator.captions[0].english.contains("Can you explain the difference Can you explain"))
+
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(client.requestCount, 1)
+    }
+
+    func testPendingQuestionFlushesWhenUnrelatedNextSentenceArrives() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(zh: "问句回答", en: "Question answer"),
+            generalScript(zh: "陈述回答", en: "Statement answer")
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Can you explain the difference",
+            chinese: "你能解释一下区别",
+            isFinal: true
+        )))
+        XCTAssertTrue(coordinator.answers.isEmpty)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Sleep supports memory consolidation.",
+            chinese: "睡眠帮助巩固记忆。",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(coordinator.answers[0].kind, .question)
+        XCTAssertEqual(coordinator.answers[0].targetEnglish, "Can you explain the difference")
+        XCTAssertEqual(coordinator.captions.count, 2)
+
+        scheduler.advance(by: 2.2)
+        XCTAssertEqual(coordinator.answers.count, 2)
+        XCTAssertEqual(coordinator.answers[1].kind, .statement)
+
+        await waitUntilCondition {
+            coordinator.answers.count == 2 &&
+            coordinator.answers.allSatisfy { $0.status == .completed }
+        }
+        XCTAssertEqual(client.requestCount, 2)
+    }
+
+    // MARK: - Reading state / low-threshold echo filtering
+
+    func testReadingStateFiltersShortPrefixAndMisreadEchoFragments() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(
+                zh: "有丝分裂产生两个遗传信息相同的体细胞。",
+                en: "I have found that mitosis produces two genetically identical body cells."
+            )
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is mitosis?",
+            chinese: "什么是有丝分裂？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertFalse(coordinator.isReadingAnswer)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "found that mitosis produces two genetically identical body cells.",
+            chinese: "",
+            isFinal: true
+        )))
+        XCTAssertTrue(coordinator.isReadingAnswer)
+        XCTAssertEqual(coordinator.captions.count, 1, "强回声不显示为字幕")
+        XCTAssertEqual(coordinator.answers.count, 1)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "I have",
+            chinese: "我有",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1, "短片段 I have 不显示")
+        XCTAssertEqual(coordinator.answers.count, 1)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "mitosis produces two genetic",
+            chinese: "",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1, "读错一个词仍过滤")
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(client.requestCount, 1)
+
+        scheduler.advance(by: 2.1)
+        XCTAssertFalse(coordinator.isReadingAnswer)
+    }
+
+    func testFinalEchoCaptionIsRemovedEvenWhenAlreadyFinal() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(
+                zh: "有丝分裂产生两个遗传信息相同的体细胞。",
+                en: "I have found that mitosis produces two genetically identical body cells."
+            )
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is mitosis?",
+            chinese: "什么是有丝分裂？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+
+        let fragmentID = UUID()
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: fragmentID,
+            english: "I have",
+            chinese: "",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 2)
+        XCTAssertEqual(coordinator.captions[1].id, fragmentID)
+        XCTAssertTrue(coordinator.captions[1].isFinal)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: fragmentID,
+            english: "I have found that mitosis produces two genetically identical body cells.",
+            chinese: "",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 1, "final 回声字幕也要移除")
+        XCTAssertFalse(coordinator.captions.contains(where: { $0.id == fragmentID }))
+        XCTAssertEqual(coordinator.answers.count, 1)
+        XCTAssertEqual(coordinator.answerReadProgress?.echo.progress ?? 0, 1.0, accuracy: 0.0001)
+
+        scheduler.advance(by: 5)
+        XCTAssertEqual(coordinator.answers.count, 1, "回声片段不得在 2.2 秒后生成陈述回答")
+        XCTAssertEqual(client.requestCount, 1)
+    }
+
+    func testEchoTriggeredAnswerJobIsCancelledAndDoesNotReplaceCurrentAnswer() async {
+        let scheduler = ManualSessionScheduler()
+        let gate = AsyncGate()
+        let client = FakeLLMClient(scripts: [
+            generalScript(
+                zh: "睡眠帮助大脑巩固记忆。",
+                en: "Why does sleep matter for memory? Sleep helps the brain consolidate memories."
+            ),
+            [
+                .delta("<use>general</use><sources>none</sources><zh>回声任务</zh>"),
+                .wait(gate)
+            ]
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is sleep?",
+            chinese: "什么是睡眠？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+        let firstAnswerID = coordinator.answers[0].id
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does?",
+            chinese: "",
+            isFinal: true
+        )))
+        await waitUntilCondition {
+            coordinator.answers.count == 2 &&
+            coordinator.answers[1].status == .streaming &&
+            coordinator.answers[1].chinese == "回声任务"
+        }
+        XCTAssertEqual(coordinator.answers[1].targetEnglish, "Why does?")
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID])
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "Why does sleep matter for memory?",
+            chinese: "",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.answers[1].status, .cancelled, "回声触发的任务被取消")
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [firstAnswerID], "不覆盖当前最终答案")
+        XCTAssertEqual(coordinator.answers[0].status, .completed)
+        XCTAssertFalse(coordinator.captions.contains(where: { $0.english == "Why does?" }), "final 回声片段从 captions 移除")
+        XCTAssertEqual(coordinator.captions.count, 1)
+        XCTAssertEqual(client.requestCount, 2)
+
+        scheduler.advance(by: 5)
+        XCTAssertEqual(coordinator.answers.count, 2)
+        gate.open()
+        await coordinator.stop()
+    }
+
+    func testReadingStateExitsOnUnrelatedQuestionAndNewQuestionStillAnswers() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(
+                zh: "有丝分裂产生两个遗传信息相同的体细胞。",
+                en: "I have found that mitosis produces two genetically identical body cells."
+            ),
+            generalScript(zh: "细胞通过替换受损碱基修复 DNA。", en: "Cells repair DNA by replacing damaged bases.")
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is mitosis?",
+            chinese: "什么是有丝分裂？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "found that mitosis produces two genetically identical body cells.",
+            chinese: "",
+            isFinal: true
+        )))
+        XCTAssertTrue(coordinator.isReadingAnswer)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "How do cells repair DNA damage?",
+            chinese: "细胞如何修复 DNA 损伤？",
+            isFinal: true
+        )))
+        XCTAssertFalse(coordinator.isReadingAnswer, "明显无关问句立即退出朗读状态")
+        XCTAssertTrue(coordinator.captions.contains(where: { $0.english == "How do cells repair DNA damage?" }))
+
+        await waitUntilCondition {
+            coordinator.answers.count == 2 &&
+            coordinator.answers[1].status == .completed
+        }
+        XCTAssertEqual(coordinator.visibleAnswers.map(\.id), [coordinator.answers[1].id])
+        XCTAssertEqual(coordinator.visibleAnswers.first?.english, "Cells repair DNA by replacing damaged bases.")
+        XCTAssertEqual(client.requestCount, 2)
+    }
+
+    func testReadingStateTimesOutWithoutEcho() async {
+        let scheduler = ManualSessionScheduler()
+        let client = FakeLLMClient(scripts: [
+            generalScript(
+                zh: "有丝分裂产生两个遗传信息相同的体细胞。",
+                en: "I have found that mitosis produces two genetically identical body cells."
+            )
+        ])
+        let coordinator = makeCoordinator(client: client, scheduler: scheduler)
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "What is mitosis?",
+            chinese: "什么是有丝分裂？",
+            isFinal: true
+        )))
+        await waitUntilCondition { coordinator.answers.first?.status == .completed }
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "found that mitosis produces two genetically identical body cells.",
+            chinese: "",
+            isFinal: true
+        )))
+        XCTAssertTrue(coordinator.isReadingAnswer)
+
+        scheduler.advance(by: 2.0)
+        XCTAssertFalse(coordinator.isReadingAnswer, "约 2.0 秒无回声后退出朗读状态")
+
+        coordinator.handle(.caption(CaptionSnapshot(
+            id: UUID(),
+            english: "I have",
+            chinese: "我有",
+            isFinal: true
+        )))
+        XCTAssertEqual(coordinator.captions.count, 2, "退出朗读态后短片段恢复显示")
+    }
 }

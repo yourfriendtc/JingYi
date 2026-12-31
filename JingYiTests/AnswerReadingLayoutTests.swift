@@ -169,4 +169,95 @@ final class AnswerReadingLayoutTests: XCTestCase {
             "无朗读进度不滚动"
         )
     }
+
+    func testInitialLongAnswerScrollsToTopBeforeReading() {
+        let answerID = UUID()
+        let answer = "第一句很长很长的中文开头，需要保证初始可见。First sentence. Second sentence. Third sentence."
+        let segments = AnswerSegmenter.sentences(answer)
+        let action = AnswerAutoScrollPlan.action(
+            currentAnswerID: answerID,
+            previousAnswerID: nil,
+            contentHeight: 1200,
+            viewportHeight: 400,
+            progress: nil,
+            progressAnswerID: nil,
+            segments: segments,
+            userScrolled: false
+        )
+        XCTAssertEqual(action, .scrollToTop, "初始长答案必须滚到顶部，中文开头可见")
+    }
+
+    func testReadingProgressScrollsToSecondAndThirdEnglishSegments() {
+        let answerID = UUID()
+        let answer = "First sentence. Second sentence has more words. Third sentence is also here."
+        let segments = AnswerSegmenter.sentences(answer)
+        let secondEcho = RuntimeTextSimilarity.echoProgress(
+            captionEnglish: "Second sentence has more words.",
+            answerEnglish: answer
+        )
+        let thirdEcho = RuntimeTextSimilarity.echoProgress(
+            captionEnglish: "Third sentence is also here.",
+            answerEnglish: answer
+        )
+        XCTAssertTrue(secondEcho.isEcho)
+        XCTAssertTrue(thirdEcho.isEcho)
+        XCTAssertGreaterThan(thirdEcho.progress, secondEcho.progress)
+
+        let secondAction = AnswerAutoScrollPlan.action(
+            currentAnswerID: answerID,
+            previousAnswerID: answerID,
+            contentHeight: 900,
+            viewportHeight: 400,
+            progress: secondEcho,
+            progressAnswerID: answerID,
+            segments: segments,
+            userScrolled: false
+        )
+        let thirdAction = AnswerAutoScrollPlan.action(
+            currentAnswerID: answerID,
+            previousAnswerID: answerID,
+            contentHeight: 900,
+            viewportHeight: 400,
+            progress: thirdEcho,
+            progressAnswerID: answerID,
+            segments: segments,
+            userScrolled: false
+        )
+        XCTAssertEqual(secondAction, .scrollToSegment(1))
+        XCTAssertEqual(thirdAction, .scrollToSegment(2))
+    }
+
+    func testNewAnswerResetsToTopAfterReadingProgress() {
+        let oldAnswerID = UUID()
+        let newAnswerID = UUID()
+        let echo = AnswerEchoProgress(
+            isEcho: true,
+            matchedTokenCount: 4,
+            lastMatchedTokenIndex: 9,
+            totalTokenCount: 10,
+            progress: 1.0
+        )
+        let action = AnswerAutoScrollPlan.action(
+            currentAnswerID: newAnswerID,
+            previousAnswerID: oldAnswerID,
+            contentHeight: 900,
+            viewportHeight: 400,
+            progress: echo,
+            progressAnswerID: oldAnswerID,
+            segments: ["First sentence.", "Second sentence.", "Third sentence."],
+            userScrolled: false
+        )
+        XCTAssertEqual(action, .scrollToTop)
+    }
+
+    func testManualScrollDetectorIgnoresSmallSystemTouches() {
+        XCTAssertFalse(AnswerManualScrollDetector.isManualScroll(horizontalTranslation: 0, verticalTranslation: 5))
+        XCTAssertFalse(AnswerManualScrollDetector.isManualScroll(horizontalTranslation: 2, verticalTranslation: 15))
+        XCTAssertTrue(AnswerManualScrollDetector.isManualScroll(horizontalTranslation: 0, verticalTranslation: 20))
+        XCTAssertTrue(AnswerManualScrollDetector.isManualScroll(horizontalTranslation: 5, verticalTranslation: 20))
+        XCTAssertTrue(AnswerManualScrollDetector.isManualScroll(horizontalTranslation: 0, verticalTranslation: -20))
+        XCTAssertFalse(AnswerManualScrollDetector.isManualScroll(horizontalTranslation: 100, verticalTranslation: 20))
+        XCTAssertFalse(AnswerManualScrollDetector.isManualScroll(horizontalTranslation: .nan, verticalTranslation: 20))
+        XCTAssertFalse(AnswerManualScrollDetector.isManualScroll(horizontalTranslation: 0, verticalTranslation: .infinity))
+    }
 }

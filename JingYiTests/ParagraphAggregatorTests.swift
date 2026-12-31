@@ -377,4 +377,35 @@ final class ParagraphAggregatorTests: XCTestCase {
         XCTAssertEqual(proposals[0].kind, .question)
         XCTAssertEqual(proposals[0].contextCaptionIDs, [statementID], "陈述仍保留为问句上下文")
     }
+
+    func testIngestMergedQuestionEmitsQuestionWithPriorContext() {
+        let statementID = UUID()
+        aggregator.ingest(makeSegment(
+            id: statementID,
+            english: "Sleep supports memory consolidation.",
+            chinese: "睡眠帮助巩固记忆。"
+        ))
+        XCTAssertTrue(proposals.isEmpty)
+        XCTAssertEqual(scheduler.pendingCount, 1)
+
+        let mergedID = UUID()
+        let mergedEnglish = "Can you explain the difference between mitosis and meiosis?"
+        let mergedChinese = "你能解释有丝分裂和减数分裂的区别吗？"
+        aggregator.ingestMergedQuestion(makeSegment(
+            id: mergedID,
+            english: mergedEnglish,
+            chinese: mergedChinese
+        ))
+
+        XCTAssertEqual(proposals.count, 1)
+        XCTAssertEqual(proposals[0].kind, .question)
+        XCTAssertEqual(proposals[0].targetEnglish, mergedEnglish)
+        XCTAssertEqual(proposals[0].targetChinese, mergedChinese)
+        XCTAssertEqual(proposals[0].anchorCaptionIDs, [mergedID])
+        XCTAssertEqual(proposals[0].contextCaptionIDs, [statementID])
+        XCTAssertEqual(scheduler.pendingCount, 0)
+
+        scheduler.advance(by: 5)
+        XCTAssertEqual(proposals.count, 1, "合并问句完成后 pending 陈述不再单独成段")
+    }
 }

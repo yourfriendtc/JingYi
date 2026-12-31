@@ -86,6 +86,11 @@
   - 纯逻辑 `JingYi/Audio/InputLevelAnalyzer.swift`（仅 Foundation）：集中阈值 `InputLevelThresholds`（5 秒、安静阈值 -50 dBFS、过响 RMS -3 dBFS、削波比例 0.1%、峰值预警 0.98、音量条下限 -60 dBFS、静音 -120 dBFS）、`InputLevelAccumulator` 只保留累计统计量（RMS dBFS、峰值、削波比例、音量条 0–100%）、`InputLevelClassification` 判定「太小 / 合适 / 过响（削波）」与建议（正常说话音量条在绿色且不频繁变红即可；线路输入一般 1.0×–1.5×，手机麦克风约 2.0×），`InputLevelCheckState`（idle/running/finished/failed）；
   - 设置页 `InputLevelCheckView`：按钮/进度提示、绿/红音量条、RMS dBFS、峰值、削波比例、状态与建议、无权限/启动失败/未采集到音频提示；按钮、进度、音量条、指标、状态、建议与错误文案均带无障碍标签；
   - 测试：新增 `InputLevelCheckTests`（9 个：合成正弦/静音/满幅/增益饱和、PCM16 小端解码、阈值与文案、reset/状态）与 `AppModelTests` 输入电平检查行为测试（8 个：无权限不启动/启动失败释放/自动与手动停止/无样本失败/运行态冲突与进入运行态前取消/切后台释放/检测中调整灵敏度不重启/不创建讯飞引擎且不调用 LLM）；全仓 **562** 个测试方法、124 个 Swift 文件；新增静态校验 `.comate/specs/jingyi-input-level-check/verify_static.py`（19 项）且全部 15 个静态校验脚本通过；**Codemagic `iOS Simulator Build and Test`（iPad + iPhone）与 `iOS Unsigned IPA` 新构建待验证**。
+- **运行态问句合并 / 朗读回声状态 / 长答案顶部滚屏修复（2026-12-31，静态校验通过；Codemagic 新构建待验证）**：
+  - 问句合并缓冲：新增纯逻辑 `JingYi/Session/QuestionMergePolicy.swift`（`QuestionFragmentRelation`：append / duplicate / revision；`QuestionFragmentMergePolicy` 0.8 秒静默完成、英文 `?`/中文 `？` 立即完成、重复/包含前文快照不重复追加、合并保留英文与中文、明显无关下一句判定）；`AutoSessionCoordinator` 以 `PendingQuestion` 把连续问句 final 片段合并为同一张逻辑字幕（原地更新，不新增碎片卡片），只有完整问句经 `ParagraphAggregator.ingestMergedQuestion` 生成一个 `AnswerProposal` / `AnswerJob`，仍用英文+中文做检索；明显无关下一句先完成上一问句；陈述 2.2 秒聚合、25s/900 字符强制成段与面试模式陈述禁用不变；切后台/停止/重置丢弃 pending 不补发；
+  - 朗读状态回声过滤：`RuntimeTextSimilarity.readingEchoProgress` 在强回声命中后进入约 2.0 秒的“正在朗读当前最终答案”状态，朗读期间降低阈值按当前答案连续/近似片段（含短片段如 “I have”、少量识错词）过滤，不作为字幕显示、不进入 QuestionDetector/aggregator；`captions` 中回声条目即便 `isFinal=true` 也移除；`ParagraphAggregator.discardEchoSegments` 丢弃已短暂进入 pending/finalHistory 的回声片段，`AnswerPipeline.cancelEchoTriggeredJobs` 取消回声触发的 pending/streaming 任务且不覆盖当前 completed 最终答案；出现明显无关 final 问句或约 2.0 秒无回声退出朗读状态；真正新问题照常显示并回答，60 秒重复问题保护保留；
+  - 长答案顶部锚点与滚屏：`AIAnswerColumn` 将顶部 `topAnchorID` 锚点移到答案内容上方，新答案 `scrollTo(topAnchorID, .top)` 真正回到顶部、中文开头可见；`AnswerManualScrollDetector`（16pt 纵向阈值且纵向主导）避免系统微小触摸/横向滑动误判为手动滚动，仅真正纵向手动滚动后禁用同一答案的自动跟随；仅当内容溢出 + 当前答案回声进度 + `answerID` 匹配 + 未手动滚动时按已读句子滚动到当前英文片段；内容放得下不滚、新答案重置顶部、旧未完成答案绝不显示；
+  - 测试：新增 `RuntimeTextGuardTests`（2）、`AutoSessionCoordinatorTests`（10：3 段碎片合并只入队一次、问号即时一次、连续不同问句不误合并、重复快照不重复显示、无关下一句先完成上一问句、短片段/错词过滤、final 回声移除、回声任务取消、无关问句退出并回答、2.0 秒超时退出）、`AnswerReadingLayoutTests`（4：初始回顶、第二/三句滚屏、新答案回顶、手动滚动检测）、`ParagraphAggregatorTests`（1：合并问句强制 question 与上下文清理）；全仓 **579** 个测试方法、125 个 Swift 文件；新增静态校验 `.comate/specs/jingyi-runtime-caption-stability/verify_static.py`（19 项）并同步旧脚本，全仓 16 个静态校验脚本全部通过；**Codemagic `iOS Simulator Build and Test`（iPad + iPhone）与 `iOS Unsigned IPA` 新构建待验证**。
 - **面试模式 / 持久化向量缓存 / 并行检索 / 答案缓存 / 运行统计（2026-12-29，静态校验通过；Codemagic 新构建待验证）**：
   - **面试模式**：`AppConfig.interviewMode` 默认 false 持久化到 `config.json`，设置首页「面试模式」Section（位于「状态摘要」与「麦克风」之间）提供可见 Toggle 与说明；开启后 `ParagraphAggregator` 不为陈述创建 AnswerJob（字幕照常显示、历史仍作上下文），`AnswerPipeline` 收到新的最终 QUESTION 时抢占当前 streaming/queued 旧回答（旧答案标 cancelled 且不显示、上一条 completed 最终答案保持到新答案完成、generation/jobID 守卫防止旧 delta 污染）；ASR partial 不触发抢占；关闭保持课堂模式；`AutoSessionCoordinator` 暴露 interviewMode 并纳入 runtime config 快照；
   - **持久化语义向量缓存**：`KnowledgeStore` 持久化 `knowledgeVersion`（导入/覆盖/快速添加/启用禁用/删除/清空均递增），`EmbeddingCache.swift` 定义 `CachedEmbedding`/`EmbeddingCacheFile`（`semantic-index-v1`、FNV-1a textHash）；`embeddings-cache.json` 与 `documents.json` 同目录原子写入；启动时校验算法/embedder/knowledgeVersion 后直接复用向量，不逐 chunk 重建；内容变化或缓存失效时重建；NLEmbedding 不可用仍走 BM25；
@@ -119,6 +124,7 @@
 | 真机音频采集（麦克风权限、AVAudioConverter 16k PCM16、中断/路由/切后台） | **待验证（需真机运行）** | 已随 App target 在 Codemagic Xcode 16.4 编译通过、单元测试通过；未在真机/模拟器实际运行音频采集 |
 | 临时字幕舞台与双栏回答列（Mock 演示布局/回答列展示最新一条 completed/长答案按朗读进度自动滚屏且手动滚动保护/演示模式标识/来源标签/字号缩放） | **待验证（需人工视觉验收）** | `MockTranslationEngine`/`MockLLMClient`/`AutoSessionCoordinator` 单元测试与静态校验通过；未在模拟器做人工视觉验收 |
 | 设置页输入电平检查（纯逻辑阈值/音量条/RMS·峰值·削波/无权限与启动失败/运行态冲突/切后台释放/无障碍） | **静态校验通过；Codemagic 新构建与真机/模拟器人工验收待验证** | `InputLevelAnalyzer`/`InputLevelCheckView`/`AppModel` 启停与生命周期、`InputLevelCheckTests`/`AppModelTests` 覆盖；不连接讯飞/LLM、不保存或播放音频；按钮位于「麦克风灵敏度」下方「输入电平检查」Section 第一行 |
+| 运行态问句合并 / 朗读回声状态 / 长答案顶部滚屏（问句碎片合并为一张逻辑字幕且只入队一次/0.8s 静默或问号完成/朗读态低阈值过滤短片段与错词/final 回声移除与回声任务取消/顶部锚点回顶与手动滚动阈值） | **静态校验通过；Codemagic 新构建与真机/模拟器人工验收待验证** | `QuestionMergePolicy`/`RuntimeTextGuard`/`AutoSessionCoordinator`/`ParagraphAggregator`/`AnswerPipeline`/`AnswerReadingLayout`/`AIAnswerColumn` 与新增 17 个测试覆盖；全仓 579 个测试方法、125 个 Swift 文件；新增 `jingyi-runtime-caption-stability/verify_static.py` 且 16 个静态脚本通过 |
 | DeepSeek 流式 Chat Completions（真实接口 / 测试连接；默认模型 `deepseek-flash`，可选 `deepseek-v4-pro`，Base URL `https://api.deepseek.com`；DeepSeek 模型关闭 thinking） | **待验证（需 Mac + API Key）** | M3 已实现 `OpenAICompatibleLLMClient`（真实 SSE 解析，URLProtocol 桩测试）并按 2026-12-27 官方文档更新默认模型；M3 修正仅对 `deepseek-flash`/`deepseek-v4-pro` 发送 `thinking: {"type":"disabled"}`（请求体单测覆盖）；未接真实 Key 与真实接口；真实 thinking disabled 行为待真实请求确认；M4 已接入本地备课检索与来源校验，真实端到端待验证 |
 | 知识库与检索（`KnowledgeStore` 持久化/导入/快速添加/启停/删除/清空、BM25 + `NLEmbedding` 语义 + RRF、6000 预算、测试检索 UI） | **离线实现完成，静态校验通过，已随 `56f3ea0` 构建 `TEST SUCCEEDED`；人工视觉验收与 `NLEmbedding` 实际召回待验证** | sample 查询命中 `bio-q12`、half-covered 命中 `half-q1` 由单元测试覆盖；真实设备上 `NLEmbedding` 可用性与召回质量未验证 |
 | 真机验收（docs/06 §3.1–3.6） | **待验证（需 iPad 真机 + 真实密钥）** | M6 逐项记录 |
@@ -155,8 +161,10 @@
 │  │  ├─ AutoAnswerPolicy.swift               # 2.2s / 25s / 900 / context 4
 │  │  ├─ SessionScheduling.swift              # @MainActor 协议 + TaskSessionScheduler
 │  │  ├─ QuestionDetector.swift
-│  │  ├─ ParagraphAggregator.swift            # 问句立即 / 陈述聚合 / 25s / 900 字符强制
-│  │  └─ AutoSessionCoordinator.swift         # M3 运行态协调器：字幕 upsert + 聚合器 + pipeline + 后台取消/恢复
+│  │  ├─ RuntimeTextGuard.swift               # 规范化/回声进度/朗读态低阈值近似回声/重复问题与答案替换判定
+│  │  ├─ QuestionMergePolicy.swift            # 问句碎片合并策略：0.8s 静默/问号终止/重复/revision/无关下一句
+│  │  ├─ ParagraphAggregator.swift            # 问句立即 / 合并问句 / 陈述聚合 / 25s / 900 字符强制 / 回声丢弃
+│  │  └─ AutoSessionCoordinator.swift         # M3 运行态协调器：字幕 upsert + 问句合并缓冲 + 朗读回声状态 + 聚合器 + pipeline + 后台取消/恢复
 │  ├─ AI/
 │  │  ├─ AnswerTagParser.swift                # 逐字符解析 + finish 来源校验/降级
 │  │  ├─ SSEDecoder.swift                     # 增量 SSE + 非流式 JSON 回退 + AsyncThrowingStream
@@ -274,6 +282,7 @@
 │  ├─ jingyi-m4-offline-retrieval/            # M3 thinking disabled 修正 + M4 离线检索 doc / tasks / summary / verify
 │  ├─ jingyi-xunfei-v2-adapter/               # 讯飞同声传译 V2.0 独立适配器 doc / tasks / summary / verify
 │  └─ jingyi-input-level-check/               # 设置页输入电平检查 doc / tasks / summary / verify
+│  └─ jingyi-runtime-caption-stability/       # 问句合并/朗读回声状态/长答案顶部滚屏修复 doc / tasks / summary / verify
 ├─ .github/workflows/ios-test.yml             # iOS Build & Test（按用户要求未修改/未重复触发）
 ├─ JingYi-iPad-Framework-v1.2/                # 当前唯一有效规格（未修改）
 ├─ JingYi-iPad-Framework-v1.1/                # 旧版规格，已废弃，不再采用
@@ -390,6 +399,7 @@ python .comate/specs/jingyi-m3-offline-pipeline/verify_static.py # M3 离线阶�
 python .comate/specs/jingyi-m4-offline-retrieval/verify_static.py # M4 离线阶段：33 项（知识库存储/分词/BM25/语义/RRF/预算/来源校验/知识库 UI）
 python .comate/specs/jingyi-xunfei-v2-adapter/verify_static.py # 讯飞 V2 适配器：24 项（独立鉴权/协议模型/引擎/假 socket/脱敏/诊断/审计）
 python .comate/specs/jingyi-input-level-check/verify_static.py # 设置页输入电平检查：阈值/累计器/UI/无障碍/AppModel 启停与生命周期/审计
+python .comate/specs/jingyi-runtime-caption-stability/verify_static.py # 运行态问句合并/朗读回声状态/顶部锚点滚屏：纯逻辑/协调器/管线/UI/测试/审计
 ```
 
 M1 校验包含：必需文件、v1.2 fixture 字节哈希一致性、Swift 注释/字符串/括号结构扫描、仅允许系统框架 import、无声审计（仅允许 AVFoundation 采集符号与 `LLMClient.swift`/`XunfeiV2TranslationEngine.swift` 的 `URLSession`，WebSocket 仅 V2 engine，禁止播放/TTS/输出节点/录音文件/Speech/旧 V1 引擎/密钥）、无密钥样式字面量、`AnswerPromptBuilder.systemPrompt` 与 docs/05 §2 **逐字比对**、user 模板/指令比对、关键测试方法存在性。M2 校验额外包含：PCM16Chunker/16k 常量、`.playAndRecord` 且无默认扬声器选项、`installTap`+`AVAudioConverter`、中断/路由/挂起恢复、`MockTranslationEngine` 严格 `#if DEBUG`、协调器无交互控件与「演示模式」、`RootView` 仅 DEBUG 显示 Mock 演示、Wire 配置集中且标「待验证」、`tts_results` 不在响应 CodingKeys 中。显示设置校验额外包含：`0.80–1.60`/步进 `0.05`/默认 `1.0`/标签 `≥15pt`、四档快捷档位、`display.fontScale` 读取缺省/非有限/越界 clamp、设置页 Slider/百分比/恢复标准/四类预览、舞台/回答列无任何字号控件且无硬编码 `size: 30/32/26/25`、字号变化自动滚底、DEBUG `-showDisplaySettings` 入口。M3 校验额外包含：`AnswerJobQueue`（question 优先/statement 最多 2/FIFO）、`AnswerPipeline`（单 worker/重试一次同 id 清空正文/401 暂停/取消保留正文/不触碰 captions）、`LLMClient`（配置/请求构造/thinking disabled/错误映射/SSE 解码/错误体上限）、`MockLLMClient` 严格 `#if DEBUG` 且覆盖三种标签、`AutoSessionCoordinator`（字幕路径同步无 await/聚合器接入/后台取消恢复）、`LiveCaptionColumn`/`AIAnswerColumn` 共享字号与无控件、`RootView` Mock 演示链、`URLProtocol` 桩测试。M4 校验额外包含：`KnowledgeStore`（`documents.json` 原子持久化/导入/重复覆盖/快速添加校验/启停/删除/清空/事务化）、`KnowledgeTokenizer`（NLTokenizer/停用词/复数/CJK bigram）、`BM25Index`（字段权重/k1/b/idf/top 12/稳定排序）、`SemanticIndex`（NLEmbedding 可用性与不可用回退/cosine/0.15 阈值）、`PreparedRetriever`（RRF/top 8/1500+6000 预算/promptID/稳定可复现）、`KnowledgeHit.renderedText` 与 builder 接入、pipeline 检索与来源校验、知识库三个设置视图、`RootView` `-showKnowledgeBase` 与演示候选注入、运行态仍无控件。讯飞 V2 校验额外包含：独立 endpoint/查询参数/过滤空值/ASCII 排序/严格编码/HMAC-SHA1(`Insecure.SHA1`)/Base64/`utc +0000`/dummy 向量、官方握手 `data.action=started`+`data.extra_func.trans.code`/异常 `data.action=end`、嵌套 `data.cn.st.rt`/`data.ls`、`asr`/`trans`/`tts` 忽略且不读 audio、`seg_id`/`segId` → `seg-<id>`、`type 0/1`、`end+dst` 空忽略、40ms 二进制 PCM/5s 协议级 ping/`{"end":true}`、重连新签名、错误脱敏、握手/socket 诊断、凭证 trim、V1 文件保持原样、gated live smoke 与 raw TLS Upgrade 探测。**静态校验不等同于 Xcode 编译或 XCTest 运行。**

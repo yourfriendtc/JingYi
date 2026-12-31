@@ -33,13 +33,13 @@ struct AIAnswerColumn: View {
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 10) {
+                        Color.clear
+                            .frame(height: 1)
+                            .id(topAnchorID)
                         if let answer = latestAnswer {
                             answerCard(answer)
                                 .id(answer.id)
                         }
-                        Color.clear
-                            .frame(height: 1)
-                            .id(topAnchorID)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, horizontalPadding)
@@ -64,7 +64,11 @@ struct AIAnswerColumn: View {
                 }
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 8)
-                        .onChanged { _ in
+                        .onChanged { value in
+                            guard AnswerManualScrollDetector.isManualScroll(
+                                horizontalTranslation: Double(value.translation.width),
+                                verticalTranslation: Double(value.translation.height)
+                            ) else { return }
                             if !userScrolled {
                                 userScrolled = true
                             }

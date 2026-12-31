@@ -63,7 +63,7 @@
     - 10.4: 同步更新 `jingyi-runtime-echo-guard/verify_static.py` 与 `jingyi-spoken-answer-autoscroll/verify_static.py` 等受影响的旧脚本 token（final 回声移除、朗读态、caption 移除方式）
     - 10.5: 运行全仓 16 个 `verify_static.py`，修复所有失败直到 `FAILED=0`
 
-- [ ] Task 11: 更新 README、静态复验并提交推送
+- [x] Task 11: 更新 README、静态复验并提交推送
     - 11.1: 在 `README.md` 新增本轮功能段落（问句合并、朗读态回声、顶部锚点/滚屏修复、测试与静态校验结果、Codemagic 待验证），更新验证矩阵与目录树
     - 11.2: 复跑全部静态校验脚本并记录测试方法数与 Swift 文件数
     - 11.3: 检查无密钥/录音/sid 入库，`git add` 并提交，尝试 `git push origin main`（网络失败则重试并如实报告）
